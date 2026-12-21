@@ -1,0 +1,25 @@
+<UserControl x:Class="TwinCAT.CodeVisualizer.Vsix.ToolWindows.VisualizerToolWindowControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Padding="0"
+             Background="#1E1E1E"
+             Foreground="#D4D4D4">
+    <Grid x:Name="WebViewHostGrid"
+          Background="#1E1E1E"
+          ClipToBounds="True"
+          UseLayoutRounding="True"
+          SnapsToDevicePixels="True">
+        <!-- WebView2 is created lazily when this DocumentLikeTool tab loads and destroyed by VS on close -->
+        <Image x:Name="PreviewSnapshot"
+               Margin="0"
+               HorizontalAlignment="Stretch"
+               VerticalAlignment="Stretch"
+               Panel.ZIndex="1"
+               Stretch="Fill"
+               UseLayoutRounding="True"
+               SnapsToDevicePixels="True"
+               RenderOptions.BitmapScalingMode="HighQuality"
+               Visibility="Collapsed"
+               PreviewMouseDown="PreviewSnapshot_PreviewMouseDown" />
+    </Grid>
+</UserControl>

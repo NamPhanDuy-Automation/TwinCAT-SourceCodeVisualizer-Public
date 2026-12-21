@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <Extern href="stdidcmd.h" />
+  <Extern href="vsshlids.h" />
+
+  <Commands package="guidVisualizerPackage">
+    <Groups>
+      <Group guid="guidVisualizerPackageCmdSet" id="ToolsMenuGroup" priority="0x0600">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_MENU_TOOLS" />
+      </Group>
+    </Groups>
+
+    <Buttons>
+      <Button guid="guidVisualizerPackageCmdSet" id="OpenVisualizerToolWindowId" priority="0x0100" type="Button">
+        <Parent guid="guidVisualizerPackageCmdSet" id="ToolsMenuGroup" />
+        <Strings>
+          <ButtonText>TwinCAT Source Code Visualizer</ButtonText>
+        </Strings>
+      </Button>
+
+      <Button guid="guidVisualizerPackageCmdSet" id="VisualizeActivePouId" priority="0x0101" type="Button">
+        <Parent guid="guidVisualizerPackageCmdSet" id="ToolsMenuGroup" />
+        <Strings>
+          <ButtonText>Visualize Active TwinCAT POU</ButtonText>
+        </Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+
+  <Symbols>
+    <GuidSymbol name="guidVisualizerPackage" value="{7d3b21c4-8f0a-4a51-b9e2-4f91d8c3a201}" />
+
+    <GuidSymbol name="guidVisualizerPackageCmdSet" value="{4c9a128e-3b5c-44e9-8f12-9d63a1c5b710}">
+      <IDSymbol name="ToolsMenuGroup" value="0x1020" />
+      <IDSymbol name="OpenVisualizerToolWindowId" value="0x0100" />
+      <IDSymbol name="VisualizeActivePouId" value="0x0101" />
+    </GuidSymbol>
+  </Symbols>
+</CommandTable>

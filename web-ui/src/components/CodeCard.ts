@@ -1,0 +1,937 @@
+import { renderHighlightedLines } from "../syntax/iecst.ts";
+import type { OutlineFileDto, OutlineSymbolDto } from "../types.ts";
+
+export interface CardCallbacks {
+  getZoom: () => number;
+  onSelect: (uri: string) => void;
+  onToggleSelect: (uri: string) => void;
+  isInMultiSelection: (uri: string) => boolean;
+  onGroupDragStart: (uri: string) => void;
+  onGroupDragMove: (dxWorld: number, dyWorld: number) => void;
+  onGroupDragEnd: () => void;
+  onResizeStart?: (uri: string) => void;
+  onResizeEnd?: (uri: string) => void;
+  onCodeScroll?: (uri: string) => void;
+  onSelectDownstream: (uri: string) => void;
+  onHoverChange: (uri: string | null) => void;
+  onClose: (uri: string) => void;
+  onGeometryChange: (uri: string) => void;
+  onNavigateIdent: (uri: string, line: number, col: number, identText?: string) => void;
+  onOpenMember: (uri: string) => void;
+  onOpenParent: (uri: string) => void;
+  onShowInCode: (uri: string, line: number, qualifiedName?: string, kind?: string) => void;
+  onHeaderContextMenu: (ev: MouseEvent, uri: string) => void;
+  onIdentContextMenu: (
+    ev: MouseEvent,
+    uri: string,
+    line: number,
+    col: number,
+    identText?: string
+  ) => void;
+}
+
+export function getKindMeta(kind: string): { short: string } {
+  switch (kind) {
+    case "Program":
+      return { short: "PRG" };
+    case "Function Block":
+    case "Function":
+      return { short: kind === "Function" ? "FC" : "FB" };
+    case "Method":
+    case "Property":
+    case "Get":
+    case "Set":
+    case "Action":
+    case "Transition":
+      return { short: kind.toUpperCase() };
+    case "Struct":
+    case "Enum":
+    case "Union":
+    case "Type":
+      return { short: kind.toUpperCase() };
+    case "GVL":
+      return { short: "GVL" };
+    case "Interface":
+      return { short: "ITF" };
+    case "File":
+      return { short: "PROJ" };
+    default:
+      return { short: "POU" };
+  }
+}
+
+export class CodeCard {
+  readonly el: HTMLElement;
+  readonly uri: string;
+  readonly kindType: "symbol" | "file";
+  outline: OutlineSymbolDto | OutlineFileDto;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  varCollapsed = false;
+  commentsHidden = true;
+  private isDirty = false;
+
+  private readonly bodyEl: HTMLElement;
+  private readonly lineEls = new Map<number, HTMLElement>();
+  private readonly memberRowEls = new Map<string, HTMLElement>();
+  private secondaryRefLines = new Set<number>();
+  private readonly callbacks: CardCallbacks;
+  private headerEl: HTMLElement | null = null;
+  private kindPillEl: HTMLElement | null = null;
+  private titleEl: HTMLElement | null = null;
+  private actionsEl: HTMLElement | null = null;
+  private badgesEl: HTMLElement | null = null;
+  private dirtyEl: HTMLElement | null = null;
+  private varCollapseBtn: HTMLButtonElement | null = null;
+  private commentBtn: HTMLButtonElement | null = null;
+  private cancelActiveDrag: (() => void) | null = null;
+  private lastSelectedIdent: { line: number; col: number; text?: string } | null = null;
+
+  constructor(
+    outline: OutlineSymbolDto | OutlineFileDto,
+    x: number,
+    y: number,
+    callbacks: CardCallbacks,
+    opts?: { width?: number; height?: number; varCollapsed?: boolean; commentsHidden?: boolean }
+  ) {
+    this.outline = outline;
+    this.uri = outline.uri;
+    this.kindType = outline.CLASS_TYPE === "File" ? "file" : "symbol";
+    this.x = x;
+    this.y = y;
+    this.width = opts?.width ?? (this.kindType === "file" ? 360 : 470);
+    this.height = opts?.height ?? (this.kindType === "file" ? 420 : 340);
+    this.varCollapsed = opts?.varCollapsed ?? false;
+    this.commentsHidden = opts?.commentsHidden ?? true;
+    this.callbacks = callbacks;
+
+    this.el = document.createElement("div");
+    this.el.className = "tc-card";
+    this.el.tabIndex = 0;
+    this.el.dataset.uri = this.uri;
+
+    this.bodyEl = document.createElement("div");
+    this.bodyEl.className = "tc-card-body tc-scrollable";
+
+    this.render();
+    this.applyPositionAndSize();
+    this.bindInteractions();
+  }
+
+  get title(): string {
+    return this.outline.displayText;
+  }
+
+  get physicalFilePath(): string {
+    return this.outline.CLASS_TYPE === "Symbol" ? this.outline.physicalFilePath : "";
+  }
+
+  getDirty(): boolean {
+    return this.isDirty;
+  }
+
+  getScrollPosition(): { top: number; left: number } {
+    return { top: this.bodyEl.scrollTop, left: this.bodyEl.scrollLeft };
+  }
+
+  setScrollPosition(top: number, left: number): void {
+    if (this.bodyEl.scrollTop !== top) this.bodyEl.scrollTop = top;
+    if (this.bodyEl.scrollLeft !== left) this.bodyEl.scrollLeft = left;
+  }
+
+  setDirty(dirty: boolean): void {
+    if (this.isDirty === dirty) return;
+    this.isDirty = dirty;
+    this.el.classList.toggle("is-dirty", dirty);
+    if (this.dirtyEl) {
+      this.dirtyEl.hidden = !dirty;
+    }
+  }
+
+  getLastSelectedIdent(): { line: number; col: number; text?: string } | null {
+    return this.lastSelectedIdent;
+  }
+
+  updateOutline(next: OutlineSymbolDto | OutlineFileDto): void {
+    this.updateOutlineInPlace(next);
+    this.callbacks.onGeometryChange(this.uri);
+  }
+
+  dispose(): void {
+    this.cancelActiveDrag?.();
+    this.cancelActiveDrag = null;
+  }
+
+  /**
+   * Surgical in-place content update used on Ctrl+Shift+S save sync.
+   * Preserves card coordinates, width/height, scrollTop/scrollLeft, VAR collapse, and comment state.
+   */
+  updateOutlineInPlace(next: OutlineSymbolDto | OutlineFileDto): void {
+    const scrollTop = this.bodyEl.scrollTop;
+    const scrollLeft = this.bodyEl.scrollLeft;
+
+    this.outline = next;
+    this.lastSelectedIdent = null;
+    if (!this.headerEl) {
+      this.render();
+      this.applyPositionAndSize();
+    } else {
+      const kind = next.CLASS_TYPE === "File" ? "File" : next.kind;
+      if (this.kindPillEl) {
+        this.kindPillEl.textContent = getKindMeta(kind).short;
+      }
+      if (this.titleEl) {
+        this.titleEl.textContent = next.displayText;
+        this.titleEl.title = next.displayText;
+      }
+      this.syncVarCollapseButton();
+      const { gitState, rawGitStatus } = this.applyGitDataset();
+      this.renderBadgesRow(this.headerEl, gitState, rawGitStatus);
+      this.renderBody();
+      this.syncHeaderButtons();
+      this.syncCommentState();
+    }
+
+    this.bodyEl.scrollTop = scrollTop;
+    this.bodyEl.scrollLeft = scrollLeft;
+  }
+
+  private syncVarCollapseButton(): void {
+    if (!this.actionsEl) return;
+    const hasVarRanges =
+      this.outline.CLASS_TYPE === "Symbol" && (this.outline.varRanges?.length ?? 0) > 0;
+    if (hasVarRanges && !this.varCollapseBtn) {
+      const varBtn = this.makeActionBtn("VAR", "Collapse/Expand VAR sections", () =>
+        this.toggleVarCollapse()
+      );
+      this.varCollapseBtn = varBtn;
+      this.actionsEl.insertBefore(varBtn, this.actionsEl.firstChild);
+    } else if (!hasVarRanges && this.varCollapseBtn) {
+      this.varCollapseBtn.remove();
+      this.varCollapseBtn = null;
+      this.varCollapsed = false;
+    }
+  }
+
+  setSelected(selected: boolean): void {
+    this.el.classList.toggle("is-selected", selected);
+  }
+
+  setGlobalCommentsHidden(hidden: boolean): void {
+    if (this.commentsHidden === hidden) return;
+    const scrollTop = this.bodyEl.scrollTop;
+    const scrollLeft = this.bodyEl.scrollLeft;
+    this.commentsHidden = hidden;
+    this.renderBody();
+    this.syncCommentState();
+    this.bodyEl.scrollTop = scrollTop;
+    this.bodyEl.scrollLeft = scrollLeft;
+    this.callbacks.onGeometryChange(this.uri);
+  }
+
+  toggleVarCollapse(): void {
+    this.varCollapsed = !this.varCollapsed;
+    this.renderBody();
+    this.syncHeaderButtons();
+    this.callbacks.onGeometryChange(this.uri);
+  }
+
+  setPosition(x: number, y: number): void {
+    this.x = x;
+    this.y = y;
+    this.applyPositionAndSize();
+  }
+
+  applyPositionAndSize(): void {
+    this.el.style.left = `${this.x}px`;
+    this.el.style.top = `${this.y}px`;
+    this.el.style.width = `${this.width}px`;
+    this.el.style.maxHeight = `${this.height}px`;
+  }
+
+  getActualHeight(): number {
+    return this.el.offsetHeight || this.height;
+  }
+
+  getBodyWorldBounds(): { top: number; bottom: number } {
+    if (this.el.closest(".tc-viewport")?.getAttribute("data-lod") === "compact") {
+      const h = this.getActualHeight();
+      return { top: this.y + 18, bottom: this.y + Math.max(26, h - 10) };
+    }
+    const worldEl = this.el.parentElement?.parentElement;
+    if (!worldEl || this.bodyEl.offsetParent === null) {
+      const h = this.getActualHeight();
+      return { top: this.y + 32, bottom: this.y + Math.max(48, h - 8) };
+    }
+    const worldRect = worldEl.getBoundingClientRect();
+    const bodyRect = this.bodyEl.getBoundingClientRect();
+    const zoom = Math.max(0.05, this.callbacks.getZoom());
+    const top = (bodyRect.top - worldRect.top) / zoom;
+    const bottom = (bodyRect.bottom - worldRect.top) / zoom;
+    if (bottom - top < 16) {
+      const h = this.getActualHeight();
+      return { top: this.y + 32, bottom: this.y + Math.max(48, h - 8) };
+    }
+    return { top, bottom };
+  }
+
+  getLineAnchorY(virtualLine: number): number | null {
+    if (this.el.closest(".tc-viewport")?.getAttribute("data-lod") === "compact") {
+      return this.y + this.getActualHeight() / 2;
+    }
+    const row = this.lineEls.get(virtualLine);
+    if (!row || row.offsetParent === null) {
+      return this.y + 34;
+    }
+    const worldEl = this.el.parentElement?.parentElement;
+    if (!worldEl) return this.y + 34;
+    const worldRect = worldEl.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const zoom = Math.max(0.05, this.callbacks.getZoom());
+    return (rowRect.top + rowRect.height / 2 - worldRect.top) / zoom;
+  }
+
+  getMemberAnchorY(targetUri: string): number | null {
+    if (this.el.closest(".tc-viewport")?.getAttribute("data-lod") === "compact") {
+      return this.y + this.getActualHeight() / 2;
+    }
+    const row = this.memberRowEls.get(targetUri.toLowerCase());
+    if (!row || row.offsetParent === null) {
+      return null;
+    }
+    const worldEl = this.el.parentElement?.parentElement;
+    if (!worldEl) return null;
+    const worldRect = worldEl.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const zoom = Math.max(0.05, this.callbacks.getZoom());
+    return (rowRect.top + rowRect.height / 2 - worldRect.top) / zoom;
+  }
+
+  setSecondaryRefDots(lines0Based: Iterable<number>): void {
+    const next = new Set<number>();
+    for (const ln of lines0Based) {
+      if (Number.isInteger(ln) && ln >= 0) next.add(ln);
+    }
+    const unchanged =
+      next.size === this.secondaryRefLines.size &&
+      Array.from(next).every((ln) => this.secondaryRefLines.has(ln));
+    if (unchanged) return;
+    this.secondaryRefLines = next;
+    this.applySecondaryRefDots();
+  }
+
+  private applySecondaryRefDots(): void {
+    for (const [lineNo, row] of this.lineEls) {
+      if (!row.classList.contains("tc-code-line")) continue;
+      const wantDot = this.secondaryRefLines.has(lineNo);
+      const existingDot = row.querySelector(".tc-line-ref-dot");
+      if (wantDot && !existingDot) {
+        const dot = document.createElement("span");
+        dot.className = "tc-line-ref-dot";
+        dot.setAttribute("aria-hidden", "true");
+        row.appendChild(dot);
+      } else if (!wantDot && existingDot) {
+        existingDot.remove();
+      }
+    }
+  }
+
+  highlightLine(line1Based: number): void {
+    const targetVLine = Math.max(0, line1Based - 1);
+    let row = this.lineEls.get(targetVLine);
+    if (row && row.classList.contains("tc-var-collapsed-pill") && this.varCollapsed) {
+      this.toggleVarCollapse();
+      row = this.lineEls.get(targetVLine);
+    }
+    if (!row) return;
+    row.scrollIntoView({ block: "center", inline: "nearest" });
+    row.classList.remove("is-flash");
+    void row.offsetWidth;
+    row.classList.add("is-flash");
+  }
+
+  private applyGitDataset(): { gitState: "modified" | "added" | null; rawGitStatus: string } {
+    let gitState: "modified" | "added" | null = null;
+    let rawGitStatus = "";
+    if (this.outline.CLASS_TYPE === "Symbol" && this.outline.gitStatus) {
+      rawGitStatus = this.outline.gitStatus;
+      const gs = rawGitStatus.toLowerCase();
+      if (gs === "modified" || gs === "renamed") {
+        gitState = "modified";
+      } else if (gs === "added" || gs === "untracked") {
+        gitState = "added";
+      }
+    }
+    return { gitState, rawGitStatus };
+  }
+
+  private renderBadgesRow(
+    header: HTMLElement,
+    gitState: "modified" | "added" | null,
+    rawGitStatus: string
+  ): void {
+    if (this.badgesEl) {
+      this.badgesEl.remove();
+      this.badgesEl = null;
+    }
+
+    const nonGitAttrs =
+      this.outline.CLASS_TYPE === "Symbol"
+        ? this.outline.attributes.filter((a) => !a.kind.startsWith("GIT: "))
+        : [];
+    if (this.outline.CLASS_TYPE !== "Symbol" || (gitState === null && nonGitAttrs.length === 0)) {
+      return;
+    }
+
+    const badges = document.createElement("div");
+    badges.className = "tc-card-badges";
+
+    if (gitState !== null) {
+      const gitBadge = document.createElement("span");
+      gitBadge.className = "tc-badge";
+      gitBadge.dataset.badgeKind = gitState === "modified" ? "git-modified" : "git-added";
+      gitBadge.textContent = gitState === "modified" ? "[M]" : "[A]";
+      gitBadge.title = `Git: ${rawGitStatus}`;
+      badges.appendChild(gitBadge);
+    }
+
+    for (const attr of nonGitAttrs) {
+      const b = document.createElement("span");
+      b.className = "tc-badge";
+      b.title = attr.kind;
+      if (attr.kind.startsWith("GVL Write: ")) {
+        b.textContent = `GVL W: ${attr.kind.slice("GVL Write: ".length)}`;
+      } else if (attr.kind.startsWith("GVL Read: ")) {
+        b.textContent = `GVL R: ${attr.kind.slice("GVL Read: ".length)}`;
+      } else {
+        b.textContent = attr.kind;
+      }
+
+      if (attr.definitionRange) {
+        b.classList.add("is-clickable");
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.callbacks.onOpenMember(attr.uri);
+        });
+      }
+      badges.appendChild(b);
+    }
+
+    this.badgesEl = badges;
+    header.appendChild(badges);
+  }
+
+  private render(): void {
+    this.el.innerHTML = "";
+    this.badgesEl = null;
+
+    const kind = this.outline.CLASS_TYPE === "File" ? "File" : this.outline.kind;
+    const meta = getKindMeta(kind);
+
+    const { gitState, rawGitStatus } = this.applyGitDataset();
+
+    // Header
+    const header = document.createElement("div");
+    header.className = "tc-card-header";
+    this.headerEl = header;
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "tc-header-top";
+
+    const titleLeft = document.createElement("div");
+    titleLeft.className = "tc-header-title-group";
+
+    const kindPill = document.createElement("span");
+    kindPill.className = "tc-kind-pill";
+    kindPill.textContent = meta.short;
+    this.kindPillEl = kindPill;
+    titleLeft.appendChild(kindPill);
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "tc-card-title";
+    titleEl.textContent = this.outline.displayText;
+    titleEl.title = this.outline.displayText;
+    this.titleEl = titleEl;
+    titleLeft.appendChild(titleEl);
+
+    const dirtyEl = document.createElement("span");
+    dirtyEl.className = "tc-dirty-indicator";
+    dirtyEl.textContent = "*";
+    dirtyEl.title = "Unsaved changes in editor (press Ctrl+Shift+S to sync)";
+    dirtyEl.hidden = !this.isDirty;
+    this.dirtyEl = dirtyEl;
+    titleLeft.appendChild(dirtyEl);
+
+    titleRow.appendChild(titleLeft);
+
+    const actions = document.createElement("div");
+    actions.className = "tc-header-actions";
+    this.actionsEl = actions;
+    this.varCollapseBtn = null;
+
+    if (this.kindType === "symbol") {
+      const sym = this.outline as OutlineSymbolDto;
+      if (sym.varRanges.length > 0) {
+        const varBtn = this.makeActionBtn("VAR", "Collapse/Expand VAR sections", () =>
+          this.toggleVarCollapse()
+        );
+        this.varCollapseBtn = varBtn;
+        actions.appendChild(varBtn);
+      }
+
+      const cmtBtn = this.makeActionBtn("//", "Toggle comments in this card", () => {
+        const scrollTop = this.bodyEl.scrollTop;
+        const scrollLeft = this.bodyEl.scrollLeft;
+        this.commentsHidden = !this.commentsHidden;
+        this.renderBody();
+        this.syncCommentState();
+        this.bodyEl.scrollTop = scrollTop;
+        this.bodyEl.scrollLeft = scrollLeft;
+        this.callbacks.onGeometryChange(this.uri);
+      });
+      this.commentBtn = cmtBtn;
+      actions.appendChild(cmtBtn);
+
+      actions.appendChild(
+        this.makeActionBtn("^", "Open Parent / Overview", () =>
+          this.callbacks.onOpenParent(this.uri)
+        )
+      );
+      actions.appendChild(
+        this.makeActionBtn("<>", "Show in IDE Editor", () => {
+          const current = this.outline as OutlineSymbolDto;
+          this.callbacks.onShowInCode(
+            this.uri,
+            current.declarationPhysicalStartLine,
+            current.displayText,
+            current.kind
+          );
+        })
+      );
+    }
+
+    actions.appendChild(
+      this.makeActionBtn("×", "Close card", () => this.callbacks.onClose(this.uri))
+    );
+
+    titleRow.appendChild(actions);
+    header.appendChild(titleRow);
+
+    // Badges row (Git, GVL Read/Write, EXTENDS, IMPLEMENTS)
+    this.renderBadgesRow(header, gitState, rawGitStatus);
+
+    this.el.appendChild(header);
+    this.el.appendChild(this.bodyEl);
+
+    const resizeHandle = document.createElement("div");
+    resizeHandle.className = "tc-resize-handle";
+    resizeHandle.title = "Drag to resize";
+    const resizeSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    resizeSvg.setAttribute("width", "10");
+    resizeSvg.setAttribute("height", "10");
+    resizeSvg.setAttribute("viewBox", "0 0 10 10");
+    resizeSvg.setAttribute("aria-hidden", "true");
+    const resizePath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    resizePath.setAttribute("d", "M 8.5 2.5 L 2.5 8.5 M 8.5 6.5 L 6.5 8.5");
+    resizePath.setAttribute("stroke", "currentColor");
+    resizePath.setAttribute("stroke-width", "1");
+    resizePath.setAttribute("stroke-linecap", "square");
+    resizePath.setAttribute("fill", "none");
+    resizeSvg.appendChild(resizePath);
+    resizeHandle.appendChild(resizeSvg);
+    this.el.appendChild(resizeHandle);
+
+    this.renderBody();
+    this.syncHeaderButtons();
+    this.syncCommentState();
+    this.bindHeaderDragAndResize(header, resizeHandle);
+  }
+
+  private renderBody(): void {
+    this.bodyEl.innerHTML = "";
+    this.lineEls.clear();
+    this.memberRowEls.clear();
+
+    if (this.outline.CLASS_TYPE === "File") {
+      const list = document.createElement("div");
+      list.className = "tc-overview-list";
+      for (const part of this.outline.parts) {
+        list.appendChild(this.buildMemberRow(part));
+      }
+      this.bodyEl.appendChild(list);
+      return;
+    }
+
+    const sym = this.outline;
+    const varRanges = sym.varRanges ?? [];
+
+    for (const part of sym.parts) {
+      if (part.CLASS_TYPE === "Symbol") {
+        this.bodyEl.appendChild(this.buildMemberRow(part));
+        continue;
+      }
+
+      const startLine = part.displayTextRange?.[0]?.line ?? 0;
+      const lines = renderHighlightedLines(part.displayText, startLine, {
+        skipComments: this.commentsHidden
+      });
+      if (lines.length === 0) {
+        continue;
+      }
+      const codeBlock = document.createElement("div");
+      codeBlock.className = "tc-code-body";
+      const rawLines = part.displayText.replace(/\r\n?/g, "\n").split("\n");
+      const partEndLine = startLine + Math.max(0, rawLines.length - 1);
+      const partVarRanges = varRanges
+        .filter((r) => r.endLine >= startLine && r.startLine <= partEndLine)
+        .sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+
+      let mergedVarBlock: {
+        startLine: number;
+        endLine: number;
+        label: string;
+        tooltip: string;
+      } | null = null;
+      if (this.varCollapsed && partVarRanges.length > 0) {
+        const mergedStart = Math.max(startLine, partVarRanges[0].startLine);
+        const mergedEnd = Math.min(
+          partEndLine,
+          Math.max(...partVarRanges.map((r) => r.endLine))
+        );
+        const uniqueLineNums = new Set<number>();
+        const uniqueKinds: string[] = [];
+        const breakdownLines: string[] = [];
+        for (const r of partVarRanges) {
+          const rStart = Math.max(startLine, r.startLine);
+          const rEnd = Math.min(partEndLine, r.endLine);
+          for (let ln = rStart; ln <= rEnd; ln++) {
+            uniqueLineNums.add(ln);
+          }
+          const sectionLabel = detectVarSectionLabel(rawLines, startLine, rStart, rEnd);
+          if (!uniqueKinds.includes(sectionLabel)) {
+            uniqueKinds.push(sectionLabel);
+          }
+          const rCount = Math.max(0, rEnd - rStart + 1);
+          breakdownLines.push(`${sectionLabel}: ${rCount} ${rCount === 1 ? "line" : "lines"}`);
+        }
+        const totalLines = uniqueLineNums.size;
+        const lineWord = totalLines === 1 ? "line" : "lines";
+        const kindSummary = uniqueKinds.join(", ");
+        const label =
+          partVarRanges.length === 1
+            ? `▸ ${kindSummary} collapsed (${totalLines} ${lineWord}) — click to expand`
+            : `▸ ${kindSummary} collapsed (${totalLines} ${lineWord}, ${partVarRanges.length} blocks) — click to expand`;
+        mergedVarBlock = {
+          startLine: mergedStart,
+          endLine: mergedEnd,
+          label,
+          tooltip: `${breakdownLines.join("\n")}\nClick to expand`
+        };
+      }
+
+      let collapsedRow: HTMLElement | null = null;
+      for (const hl of lines) {
+        if (
+          mergedVarBlock &&
+          hl.virtualLine >= mergedVarBlock.startLine &&
+          hl.virtualLine <= mergedVarBlock.endLine
+        ) {
+          if (!collapsedRow) {
+            collapsedRow = document.createElement("div");
+            collapsedRow.className = "tc-var-collapsed-pill";
+            collapsedRow.textContent = mergedVarBlock.label;
+            collapsedRow.title = mergedVarBlock.tooltip;
+            collapsedRow.addEventListener("click", (e) => {
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+              e.stopPropagation();
+              this.toggleVarCollapse();
+            });
+            codeBlock.appendChild(collapsedRow);
+            for (let v = mergedVarBlock.startLine; v <= mergedVarBlock.endLine; v++) {
+              this.lineEls.set(v, collapsedRow);
+            }
+          }
+          continue;
+        }
+
+        const row = document.createElement("div");
+        row.className = "tc-code-line";
+        row.dataset.line = String(hl.virtualLine);
+
+        const ln = document.createElement("span");
+        ln.className = "tc-line-no";
+        ln.textContent = String(hl.virtualLine + 1);
+
+        const codeSpan = document.createElement("span");
+        codeSpan.className = "tc-line-code";
+        codeSpan.innerHTML = hl.html;
+
+        row.appendChild(ln);
+        row.appendChild(codeSpan);
+        codeBlock.appendChild(row);
+        this.lineEls.set(hl.virtualLine, row);
+      }
+
+      this.bodyEl.appendChild(codeBlock);
+    }
+
+    this.applySecondaryRefDots();
+  }
+
+  private buildMemberRow(member: OutlineSymbolDto): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "tc-member-row";
+
+    const dot = document.createElement("span");
+    dot.className = "tc-member-dot";
+
+    const text = document.createElement("span");
+    text.className = "tc-member-text";
+    text.textContent = member.displayText;
+
+    row.appendChild(dot);
+    row.appendChild(text);
+    this.memberRowEls.set(member.uri.toLowerCase(), row);
+    row.addEventListener("click", (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.stopPropagation();
+      this.callbacks.onOpenMember(member.uri);
+    });
+    return row;
+  }
+
+  private syncHeaderButtons(): void {
+    if (this.varCollapseBtn) {
+      this.varCollapseBtn.classList.toggle("is-active", this.varCollapsed);
+    }
+  }
+
+  private syncCommentState(): void {
+    if (this.commentBtn) {
+      this.commentBtn.classList.toggle("is-active", this.commentsHidden);
+    }
+  }
+
+  private makeActionBtn(label: string, title: string, onClick: () => void): HTMLButtonElement {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tc-card-btn";
+    btn.textContent = label;
+    btn.title = title;
+    btn.addEventListener("mousedown", (e) => e.stopPropagation());
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    return btn;
+  }
+
+  private bindInteractions(): void {
+    this.el.addEventListener("mouseenter", () => this.callbacks.onHoverChange(this.uri));
+    this.el.addEventListener("mouseleave", () => this.callbacks.onHoverChange(null));
+    this.el.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement | null)?.closest("button, .tc-badge.is-clickable, .tc-resize-handle")) {
+        return;
+      }
+      if (e.shiftKey) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.callbacks.onToggleSelect(this.uri);
+        return;
+      }
+      this.callbacks.onSelect(this.uri);
+    });
+
+    // Scroll inside code body updates SVG anchors in rAF (fast-preview + debounced OVG settle)
+    this.bodyEl.addEventListener("scroll", () => {
+      if (this.callbacks.onCodeScroll) {
+        this.callbacks.onCodeScroll(this.uri);
+      } else {
+        this.callbacks.onGeometryChange(this.uri);
+      }
+    });
+
+    // Strictly restrict code navigation to .tc-code-body identifiers
+    this.bodyEl.addEventListener("click", (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const ident = (e.target as HTMLElement | null)?.closest("[data-ident='1']") as HTMLElement | null;
+      if (!ident) return;
+      const line = Number(ident.dataset.line ?? 0);
+      const col = Number(ident.dataset.col ?? 0);
+      const text = ident.textContent?.trim() || undefined;
+      this.lastSelectedIdent = { line, col, text };
+    });
+
+    this.bodyEl.addEventListener("mouseup", () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return;
+      const node = sel.anchorNode ?? sel.focusNode;
+      const el = node instanceof HTMLElement ? node : node?.parentElement ?? null;
+      const ident = el?.closest("[data-ident='1']") as HTMLElement | null;
+      if (!ident || !this.bodyEl.contains(ident)) return;
+      const line = Number(ident.dataset.line ?? 0);
+      const col = Number(ident.dataset.col ?? 0);
+      const text = ident.textContent?.trim() || undefined;
+      this.lastSelectedIdent = { line, col, text };
+    });
+
+    this.bodyEl.addEventListener("dblclick", (e) => {
+      const ident = (e.target as HTMLElement | null)?.closest("[data-ident='1']") as HTMLElement | null;
+      if (!ident) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const line = Number(ident.dataset.line ?? 0);
+      const col = Number(ident.dataset.col ?? 0);
+      const text = ident.textContent?.trim() || undefined;
+      this.lastSelectedIdent = { line, col, text };
+      this.callbacks.onNavigateIdent(this.uri, line, col, text);
+    });
+
+    this.bodyEl.addEventListener("contextmenu", (e) => {
+      const ident = (e.target as HTMLElement | null)?.closest("[data-ident='1']") as HTMLElement | null;
+      if (!ident) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const line = Number(ident.dataset.line ?? 0);
+      const col = Number(ident.dataset.col ?? 0);
+      const text = ident.textContent?.trim() || undefined;
+      this.lastSelectedIdent = { line, col, text };
+      this.callbacks.onIdentContextMenu(e, this.uri, line, col, text);
+    });
+  }
+
+  private bindHeaderDragAndResize(header: HTMLElement, resizeHandle: HTMLElement): void {
+    header.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onHeaderContextMenu(e, this.uri);
+    });
+
+    header.addEventListener("dblclick", (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if ((e.target as HTMLElement | null)?.closest("button, .tc-badge.is-clickable")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.callbacks.onSelectDownstream(this.uri);
+    });
+
+    header.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement | null)?.closest("button, .tc-badge.is-clickable")) return;
+      if (e.shiftKey) return;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.callbacks.onToggleSelect(this.uri);
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      this.lastSelectedIdent = null;
+      const wasInMulti = this.callbacks.isInMultiSelection(this.uri);
+      if (!wasInMulti) {
+        this.callbacks.onSelect(this.uri);
+      }
+
+      const startMouseX = e.clientX;
+      const startMouseY = e.clientY;
+      let hasMoved = false;
+      this.cancelActiveDrag?.();
+      this.callbacks.onGroupDragStart(this.uri);
+
+      const onMove = (ev: MouseEvent) => {
+        if (ev.buttons === 0) {
+          onUp();
+          return;
+        }
+        if (!hasMoved && Math.hypot(ev.clientX - startMouseX, ev.clientY - startMouseY) >= 3) {
+          hasMoved = true;
+        }
+        const zoom = Math.max(0.05, this.callbacks.getZoom());
+        const dx = Math.round((ev.clientX - startMouseX) / zoom);
+        const dy = Math.round((ev.clientY - startMouseY) / zoom);
+        this.callbacks.onGroupDragMove(dx, dy);
+      };
+
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", onUp);
+        if (this.cancelActiveDrag === onUp) {
+          this.cancelActiveDrag = null;
+        }
+        this.callbacks.onGroupDragEnd();
+        if (wasInMulti && !hasMoved) {
+          this.callbacks.onSelect(this.uri);
+        }
+      };
+
+      this.cancelActiveDrag = onUp;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", onUp);
+    });
+
+    resizeHandle.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      this.cancelActiveDrag?.();
+      this.callbacks.onResizeStart?.(this.uri);
+      const startMouseX = e.clientX;
+      const startMouseY = e.clientY;
+      const startW = this.width;
+      const startH = this.getActualHeight();
+
+      const onMove = (ev: MouseEvent) => {
+        if (ev.buttons === 0) {
+          onUp();
+          return;
+        }
+        const zoom = Math.max(0.05, this.callbacks.getZoom());
+        this.width = Math.max(280, Math.round(startW + (ev.clientX - startMouseX) / zoom));
+        this.height = Math.max(150, Math.round(startH + (ev.clientY - startMouseY) / zoom));
+        this.applyPositionAndSize();
+        this.callbacks.onGeometryChange(this.uri);
+      };
+
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("blur", onUp);
+        if (this.cancelActiveDrag === onUp) {
+          this.cancelActiveDrag = null;
+        }
+        this.callbacks.onResizeEnd?.(this.uri);
+      };
+
+      this.cancelActiveDrag = onUp;
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      window.addEventListener("blur", onUp);
+    });
+  }
+}
+
+function detectVarSectionLabel(
+  rawLines: string[],
+  partStartLine: number,
+  rangeStartLine: number,
+  rangeEndLine: number
+): string {
+  for (let ln = rangeStartLine; ln <= rangeEndLine; ln++) {
+    const text = (rawLines[ln - partStartLine] ?? "").trim();
+    const match = text.match(/^(VAR(?:_[A-Z]+)?)\b/i);
+    if (match) {
+      return match[1].toUpperCase();
+    }
+  }
+  return "VAR";
+}

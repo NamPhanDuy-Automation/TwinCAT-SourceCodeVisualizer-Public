@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.vsix
+TestResults/
+__pycache__/
+*.pyc
+packages/
+node_modules/
+core-rust/target/
+web-ui/dist/
