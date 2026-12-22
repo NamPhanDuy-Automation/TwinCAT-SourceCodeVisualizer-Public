@@ -5,7 +5,7 @@ import { computeAutoLayout, type AutoLayoutCardInput } from "./canvas/autoLayout
 import { EdgesSvgLayer, type EdgeCardBox } from "./canvas/edgesSvg.ts";
 import { CanvasViewport, type CardWorldRect } from "./canvas/viewport.ts";
 import { CanvasControls } from "./components/CanvasControls.ts";
-import { CodeCard } from "./components/CodeCard.ts";
+import { CodeCard, type GvlAccessClickInfo } from "./components/CodeCard.ts";
 import { ContextMenu } from "./components/ContextMenu.ts";
 import { EdgeRefsPopover } from "./components/EdgeRefsPopover.ts";
 import { ReferencesPanel } from "./components/ReferencesPanel.ts";
@@ -65,6 +65,7 @@ class VisualizerApp {
   private dirtyFiles = new Set<string>();
   private dirtyObjectIds = new Set<string>();
   private lastCompactLod = false;
+  private lastCompactSyncedZoom = 1;
   private snapshotTimer: number | null = null;
   private suppressSnapshots = false;
 
@@ -137,6 +138,14 @@ class VisualizerApp {
         this.edgesLayer?.setZoom(state.zoom);
         if (isCompact !== this.lastCompactLod) {
           this.lastCompactLod = isCompact;
+          this.lastCompactSyncedZoom = state.zoom;
+          this.syncViewportAndEdges();
+        } else if (
+          isCompact &&
+          zoomChanged &&
+          Math.abs(state.zoom - this.lastCompactSyncedZoom) > 0.01
+        ) {
+          this.lastCompactSyncedZoom = state.zoom;
           this.syncViewportAndEdges();
         }
         this.statusBar?.setViewport(state.zoom, isCompact);
@@ -148,6 +157,7 @@ class VisualizerApp {
     this.lastCompactLod = this.viewport.isCompactLod();
     const initialVp = this.viewport.getState();
     this.lastZoom = initialVp.zoom;
+    this.lastCompactSyncedZoom = initialVp.zoom;
     this.lastPanX = initialVp.x;
     this.lastPanY = initialVp.y;
 
@@ -188,7 +198,9 @@ class VisualizerApp {
       }
     });
 
-    this.statusBar = new StatusBar(rootEl);
+    this.statusBar = new StatusBar(rootEl, {
+      onSetZoomScale: (nextScale) => this.viewport.setScaleCentered(nextScale)
+    });
     const vp = this.viewport.getState();
     this.statusBar.setViewport(vp.zoom, this.viewport.isCompactLod());
     this.statusBar.setEdgeStyle(this.edgesLayer.getEdgeStyle());
@@ -479,17 +491,20 @@ class VisualizerApp {
       }
 
       const trimmedIdent = identText?.trim() || "";
+      const identLower = trimmedIdent.toLowerCase();
       for (const target of res.outlines) {
-        this.upsertCard(target, { nearUri: sourceUri, direction: "right", focus: true });
+        const targetCard = this.upsertCard(target, { nearUri: sourceUri, direction: "right", focus: true });
         if (target.uri.toLowerCase() !== sourceUri.toLowerCase()) {
           const meta = await this.resolvePairLinkMeta(sourceUri, target.uri);
           const edgeKind = meta.edgeKind ?? "call";
           const isInheritance = edgeKind === "extends" || edgeKind === "implements";
-          const exactOcc = meta.occurrences?.find(
-            (o) =>
-              o.anchorLine === line &&
-              (!trimmedIdent || o.label.toLowerCase() === trimmedIdent.toLowerCase())
-          ) ?? meta.occurrences?.find((o) => o.anchorLine === line);
+          const onLine = meta.occurrences?.filter((o) => o.anchorLine === line) ?? [];
+          const exactOcc =
+            (identLower
+              ? onLine.find((o) => o.label.toLowerCase() === identLower) ??
+                onLine.find((o) => o.label.toLowerCase().endsWith(`.${identLower}`)) ??
+                onLine.find((o) => o.label.toLowerCase().includes(`.${identLower}.`))
+              : undefined) ?? onLine[0];
           const label = isInheritance
             ? (meta.label ?? target.displayText)
             : (exactOcc?.label || trimmedIdent || meta.label || target.displayText);
@@ -505,6 +520,25 @@ class VisualizerApp {
             occurrences: meta.occurrences,
             explicitAnchor: !isInheritance
           });
+
+          if (target.kind === "GVL") {
+            try {
+              const info = await this.bridge.call<VariableInspectionDto | null>(
+                "symbol/inspectVariable",
+                { uri: sourceUri, line, character: col }
+              );
+              if (
+                info?.declaredIn?.uri &&
+                info.declaredIn.uri.toLowerCase() === target.uri.toLowerCase() &&
+                info.declaredIn.line > 0
+              ) {
+                const defLine = info.declaredIn.line;
+                requestAnimationFrame(() => targetCard.highlightLine(defLine, { smooth: true }));
+              }
+            } catch {
+              // Best-effort target declaration highlight
+            }
+          }
         }
       }
       this.syncViewportAndEdges();
@@ -646,6 +680,108 @@ class VisualizerApp {
     } catch (err) {
       this.statusBar.setStatus(`Open member failed: ${errorMessage(err)}`);
     }
+  }
+
+  private async openGvlAccess(info: GvlAccessClickInfo): Promise<void> {
+    const srcCard = this.cards.get(info.sourceUri.toLowerCase());
+    let targetCard = this.cards.get(info.targetUri.toLowerCase());
+    const wasOpen = Boolean(targetCard);
+
+    if (!targetCard) {
+      try {
+        let outline = await this.bridge.call<OutlineSymbolDto | null>("symbol/getOutline", {
+          uriOrName: info.targetUri
+        });
+        if (!outline) {
+          const resolved = await this.bridge.call<ResolveDefinitionResultDto>(
+            "symbol/resolveDefinition",
+            { uri: info.targetUri, line: 0, character: 0, endLine: 0, endChar: 0 }
+          );
+          if (resolved.status === "ok" && resolved.outlines.length > 0) {
+            outline = resolved.outlines[0];
+          }
+        }
+        if (!outline) {
+          this.statusBar.setStatus(`GVL '${info.qualifiedVar}' not found in workspace.`);
+          return;
+        }
+        targetCard = this.upsertCard(outline, {
+          nearUri: info.sourceUri,
+          direction: "right",
+          focus: false
+        });
+      } catch (err) {
+        this.statusBar.setStatus(`Open GVL failed: ${errorMessage(err)}`);
+        return;
+      }
+    }
+
+    this.selectCard(targetCard.uri);
+    if (!wasOpen || !this.isCardInViewport(targetCard)) {
+      this.viewport.focusRect({
+        x: targetCard.x,
+        y: targetCard.y,
+        width: targetCard.width,
+        height: targetCard.getActualHeight()
+      });
+    }
+
+    if (typeof info.definitionLine === "number" && info.definitionLine >= 0) {
+      const defLine1 = info.definitionLine + 1;
+      const dst = targetCard;
+      requestAnimationFrame(() => dst.highlightLine(defLine1, { smooth: true }));
+    }
+
+    if (srcCard && targetCard.uri.toLowerCase() !== info.sourceUri.toLowerCase()) {
+      const meta = await this.resolvePairLinkMeta(info.sourceUri, targetCard.uri);
+      const qLower = info.qualifiedVar.toLowerCase();
+      const occs = meta.occurrences ?? [];
+      const matchVar = (label: string): boolean => {
+        const l = label.toLowerCase();
+        return l === qLower || l.startsWith(`${qLower}.`);
+      };
+      const matchedOcc =
+        (typeof info.usageLine === "number"
+          ? occs.find((o) => o.anchorLine === info.usageLine && matchVar(o.label)) ??
+            occs.find((o) => o.anchorLine === info.usageLine)
+          : undefined) ?? occs.find((o) => matchVar(o.label));
+      const anchorLine =
+        typeof info.usageLine === "number"
+          ? info.usageLine
+          : (matchedOcc?.anchorLine ?? meta.anchorLine);
+      const label = matchedOcc?.label || info.qualifiedVar || meta.label || targetCard.title;
+      const edgeKind: EdgeKind =
+        meta.edgeKind === "gvlWrite" || info.isWrite ? "gvlWrite" : (meta.edgeKind ?? "call");
+
+      this.upsertEdge({
+        id: `${info.sourceUri}->${targetCard.uri}`,
+        sourceUri: info.sourceUri,
+        targetUri: targetCard.uri,
+        label,
+        edgeKind,
+        anchorLine,
+        occurrences: meta.occurrences,
+        explicitAnchor: true
+      });
+
+      this.syncViewportAndEdges();
+      if (typeof anchorLine === "number" && anchorLine >= 0) {
+        const line1 = anchorLine + 1;
+        requestAnimationFrame(() => srcCard.highlightLine(line1, { smooth: true }));
+      }
+    }
+  }
+
+  private isCardInViewport(card: CodeCard): boolean {
+    const vp = this.viewport.getState();
+    const vpW = this.viewport.rootEl.clientWidth;
+    const vpH = this.viewport.rootEl.clientHeight;
+    if (vpW <= 0 || vpH <= 0) return true;
+    const left = card.x * vp.zoom + vp.x;
+    const top = card.y * vp.zoom + vp.y;
+    const right = left + card.width * vp.zoom;
+    const bottom = top + card.getActualHeight() * vp.zoom;
+    return left >= 0 && top >= 48 && right <= vpW && bottom <= vpH;
   }
 
   private async openParent(uri: string): Promise<void> {
@@ -1321,6 +1457,7 @@ class VisualizerApp {
           width: c.width,
           height: c.height,
           isDirty: c.getDirty(),
+          showGvl: c.showGvl,
           scroll: c.getScrollPosition()
         })),
         edges: this.edges.map((e) => ({
@@ -1487,6 +1624,7 @@ class VisualizerApp {
       this.lastCompactLod = this.viewport.isCompactLod();
       const restoredVp = this.viewport.getState();
       this.lastZoom = restoredVp.zoom;
+      this.lastCompactSyncedZoom = restoredVp.zoom;
       this.lastPanX = restoredVp.x;
       this.lastPanY = restoredVp.y;
       this.edgesLayer.setZoom(this.lastZoom);
@@ -1530,7 +1668,13 @@ class VisualizerApp {
     outline: OutlineSymbolDto | OutlineFileDto,
     x: number,
     y: number,
-    opts?: { width?: number; height?: number; varCollapsed?: boolean; commentsHidden?: boolean }
+    opts?: {
+      width?: number;
+      height?: number;
+      varCollapsed?: boolean;
+      commentsHidden?: boolean;
+      showGvl?: boolean;
+    }
   ): CodeCard {
     const card = new CodeCard(
       outline,
@@ -1558,6 +1702,7 @@ class VisualizerApp {
         onNavigateIdent: (uri, line, col, identText) =>
           void this.navigateIdentifier(uri, line, col, identText),
         onOpenMember: (memberUri) => void this.openMemberUri(outline.uri, memberUri),
+        onOpenGvlAccess: (info) => void this.openGvlAccess(info),
         onOpenParent: (uri) => void this.openParent(uri),
         onShowInCode: (uri, line1, qualifiedName, kind) =>
           this.bridge.notifyHost("host/openRawSource", {
@@ -2045,7 +2190,29 @@ class VisualizerApp {
     edge.explicitAnchor = true;
     const srcCard = this.cards.get(edge.sourceUri.toLowerCase());
     if (srcCard) {
-      srcCard.highlightLine(occ.anchorLine + 1);
+      srcCard.highlightLine(occ.anchorLine + 1, { smooth: true });
+      const dstCard = this.cards.get(edge.targetUri.toLowerCase());
+      if (
+        dstCard &&
+        dstCard.outline.CLASS_TYPE === "Symbol" &&
+        dstCard.outline.kind === "GVL" &&
+        srcCard.outline.CLASS_TYPE === "Symbol"
+      ) {
+        const parts = occ.label.split(".");
+        const shortVar = parts.length >= 2 ? `${parts[0]}.${parts[1]}` : occ.label;
+        const shortLower = shortVar.toLowerCase();
+        const occLower = occ.label.toLowerCase();
+        const matchAttr = srcCard.outline.attributes.find((a) => {
+          const isGvl = a.kind.startsWith("GVL Read: ") || a.kind.startsWith("GVL Write: ");
+          if (!isGvl || !a.definitionRange) return false;
+          const varName = a.kind.slice(a.kind.indexOf(": ") + 2).toLowerCase();
+          return varName === occLower || varName === shortLower;
+        });
+        const defLine = matchAttr?.definitionRange?.[0]?.line;
+        if (typeof defLine === "number" && defLine >= 0) {
+          dstCard.highlightLine(defLine + 1, { smooth: true });
+        }
+      }
     }
     this.syncViewportAndEdges();
   }
@@ -2141,20 +2308,24 @@ class VisualizerApp {
       const existing = this.edges[idx];
       const keepExistingMeta =
         edgeKindPriority(existing.edgeKind) > edgeKindPriority(next.edgeKind);
+      const existingIsInherit =
+        existing.edgeKind === "extends" || existing.edgeKind === "implements";
       const keepExistingExplicit =
-        !keepExistingMeta && Boolean(existing.explicitAnchor) && !next.explicitAnchor;
+        !existingIsInherit && Boolean(existing.explicitAnchor) && !next.explicitAnchor;
+      const takeNextAnchor =
+        Boolean(next.explicitAnchor) && !existingIsInherit
+          ? true
+          : !keepExistingMeta && !keepExistingExplicit;
       this.edges[idx] = {
         ...next,
         edgeKind: keepExistingMeta ? existing.edgeKind : next.edgeKind,
-        label: keepExistingMeta || keepExistingExplicit ? existing.label : next.label,
-        anchorLine: keepExistingMeta
-          ? (existing.anchorLine ?? next.anchorLine)
-          : keepExistingExplicit
-            ? existing.anchorLine
-            : next.anchorLine,
+        label: takeNextAnchor ? next.label : existing.label,
+        anchorLine: takeNextAnchor
+          ? next.anchorLine
+          : (existing.anchorLine ?? next.anchorLine),
         manualOffset: next.manualOffset ?? existing.manualOffset,
         occurrences: next.occurrences ?? existing.occurrences,
-        explicitAnchor: keepExistingMeta
+        explicitAnchor: existingIsInherit
           ? existing.explicitAnchor
           : Boolean(next.explicitAnchor || existing.explicitAnchor)
       };
@@ -2170,21 +2341,25 @@ class VisualizerApp {
         const existing = this.edges[extraIdx];
         const keepExistingMeta =
           edgeKindPriority(existing.edgeKind) > edgeKindPriority(next.edgeKind);
+        const existingIsInherit =
+          existing.edgeKind === "extends" || existing.edgeKind === "implements";
         const keepExistingExplicit =
-          !keepExistingMeta && Boolean(existing.explicitAnchor) && !next.explicitAnchor;
+          !existingIsInherit && Boolean(existing.explicitAnchor) && !next.explicitAnchor;
+        const takeNextAnchor =
+          Boolean(next.explicitAnchor) && !existingIsInherit
+            ? true
+            : !keepExistingMeta && !keepExistingExplicit;
         this.edges[extraIdx] = {
           ...next,
           extra: false,
           edgeKind: keepExistingMeta ? existing.edgeKind : next.edgeKind,
-          label: keepExistingMeta || keepExistingExplicit ? existing.label : next.label,
-          anchorLine: keepExistingMeta
-            ? (existing.anchorLine ?? next.anchorLine)
-            : keepExistingExplicit
-              ? existing.anchorLine
-              : next.anchorLine,
+          label: takeNextAnchor ? next.label : existing.label,
+          anchorLine: takeNextAnchor
+            ? next.anchorLine
+            : (existing.anchorLine ?? next.anchorLine),
           manualOffset: next.manualOffset ?? existing.manualOffset,
           occurrences: next.occurrences ?? existing.occurrences,
-          explicitAnchor: keepExistingMeta
+          explicitAnchor: existingIsInherit
             ? existing.explicitAnchor
             : Boolean(next.explicitAnchor || existing.explicitAnchor)
         };

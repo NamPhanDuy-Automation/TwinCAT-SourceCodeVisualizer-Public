@@ -856,6 +856,37 @@ body.tc-edge-dragging-y * {
   -webkit-user-select: none;
 }
 
+.tc-card.is-gvl-open .tc-card-header {
+  border-bottom-color: var(--tc-divider);
+}
+
+.tc-gvl-badges {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 4px;
+  padding: 4px 8px 6px;
+  max-height: min(104px, calc(var(--tc-card-max-h, 340px) * 0.32));
+  overflow-y: auto;
+  background: var(--tc-bg-elevated);
+  border-bottom: 1px solid var(--tc-border);
+  user-select: none;
+  -webkit-user-select: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tc-border) transparent;
+}
+
+.tc-gvl-badges[hidden] {
+  display: none;
+}
+
+.tc-card.is-gvl-open .tc-card-body {
+  min-height: 110px;
+  flex: 1 1 auto;
+}
+
 .tc-badge {
   display: inline-flex;
   align-items: center;
@@ -1122,6 +1153,7 @@ body.tc-edge-dragging-y * {
 
 /* Semantic Zoom LOD Compact (< 45%) */
 .tc-viewport[data-lod="compact"] .tc-card-body,
+.tc-viewport[data-lod="compact"] .tc-gvl-badges,
 .tc-viewport[data-lod="compact"] .tc-resize-handle,
 .tc-viewport[data-lod="compact"] .tc-header-actions,
 .tc-viewport[data-lod="compact"] .tc-badge:not([data-badge-kind^="git-"]),
@@ -1131,13 +1163,51 @@ body.tc-edge-dragging-y * {
 
 .tc-viewport[data-lod="compact"] .tc-card-header {
   border-bottom: none;
-  padding: 10px 12px;
+  padding: clamp(10px, calc(8px / var(--tc-zoom, 0.4)), 22px)
+    clamp(12px, calc(10px / var(--tc-zoom, 0.4)), 24px);
+}
+
+.tc-viewport[data-lod="compact"] .tc-header-title-group {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: clamp(8px, calc(6px / var(--tc-zoom, 0.4)), 16px);
 }
 
 .tc-viewport[data-lod="compact"] .tc-card-title {
-  font-size: 16px;
+  font-size: clamp(22px, calc(13px / var(--tc-zoom, 0.4)), 46px);
   font-weight: 500;
-  line-height: 20px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tc-viewport[data-lod="compact"] .tc-kind-pill {
+  font-size: clamp(16px, calc(10px / var(--tc-zoom, 0.4)), 32px);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.tc-viewport[data-lod="compact"] .tc-dirty-indicator {
+  font-size: clamp(22px, calc(13px / var(--tc-zoom, 0.4)), 46px);
+  line-height: 1.25;
+}
+
+.tc-viewport[data-lod="compact"] .tc-edge-path {
+  stroke-width: clamp(2.5px, calc(1.5px / var(--tc-zoom, 0.4)), 5.5px);
+  stroke-opacity: 0.95;
+}
+
+.tc-viewport[data-lod="compact"] .tc-edge-path.is-focused {
+  stroke-width: clamp(3.5px, calc(2.2px / var(--tc-zoom, 0.4)), 7.5px);
+}
+
+.tc-viewport[data-lod="compact"] .tc-edge-path.is-extends {
+  stroke-dasharray: 12 8;
+}
+
+.tc-viewport[data-lod="compact"] .tc-edge-path.is-implements {
+  stroke-dasharray: 5 6;
 }
 
 /* Variable Inspector Tooltip */
@@ -1514,6 +1584,66 @@ body.tc-edge-dragging-y * {
 .tc-status-item {
   color: var(--tc-text-secondary);
   transition: var(--tc-transition-color);
+}
+
+.tc-status-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.tc-status-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 4px;
+  margin-right: 1px;
+  border: 1px solid transparent;
+  border-radius: var(--tc-radius-control);
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: var(--tc-transition-color);
+}
+
+.tc-status-zoom-btn:hover {
+  background: var(--tc-bg-hover);
+  border-color: var(--tc-border);
+  color: var(--tc-text-bright);
+}
+
+.tc-status-zoom-btn:focus-visible {
+  outline: 1px solid var(--tc-accent);
+  outline-offset: -1px;
+}
+
+.tc-status-zoom-btn[hidden],
+.tc-status-zoom-input[hidden] {
+  display: none;
+}
+
+.tc-status-zoom-input {
+  width: 44px;
+  height: 18px;
+  padding: 0 4px;
+  margin-right: 2px;
+  border: 1px solid var(--tc-accent);
+  border-radius: var(--tc-radius-control);
+  background: var(--tc-bg-canvas);
+  color: var(--tc-text-bright);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
 }
 
 .tc-status-zoom.is-compact {

@@ -12,6 +12,7 @@ export interface OutlineAttributeDto {
   uri: string;
   kind: string;
   definitionRange?: [SourcePosition, SourcePosition];
+  usageLines?: number[];
 }
 
 export interface OutlineTextPartDto {
@@ -180,6 +181,7 @@ export interface CanvasV2Node {
   height?: number;
   varCollapsed: boolean;
   commentsHidden: boolean;
+  showGvl?: boolean;
 }
 
 export interface CanvasV2Edge {

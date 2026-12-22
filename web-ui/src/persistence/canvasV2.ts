@@ -52,7 +52,8 @@ export function exportCanvasV2(
       width: c.width,
       height: c.height,
       varCollapsed: c.varCollapsed,
-      commentsHidden: c.commentsHidden
+      commentsHidden: c.commentsHidden,
+      showGvl: c.showGvl
     })),
     edges: edges.map((e) => ({
       sourceUri: e.sourceUri,
@@ -127,7 +128,8 @@ export function sanitizeCanvasV2(raw: unknown): CanvasV2File | null {
       width,
       height,
       varCollapsed: n.varCollapsed === true,
-      commentsHidden: n.commentsHidden !== false
+      commentsHidden: n.commentsHidden !== false,
+      showGvl: n.showGvl === true
     });
   }
 

@@ -985,6 +985,7 @@ impl Workspace {
                 kind: format!("EXTENDS {}", ext),
                 definition_range: base_obj
                     .map(|_| [SourcePosition::new(0, 0), SourcePosition::new(0, 0)]),
+                usage_lines: Vec::new(),
             });
         }
 
@@ -997,6 +998,7 @@ impl Workspace {
                 kind: format!("IMPLEMENTS {}", iface),
                 definition_range: iface_obj
                     .map(|_| [SourcePosition::new(0, 0), SourcePosition::new(0, 0)]),
+                usage_lines: Vec::new(),
             });
         }
 
@@ -1005,6 +1007,7 @@ impl Workspace {
                 uri: obj.uri.clone(),
                 kind: pragma.clone(),
                 definition_range: None,
+                usage_lines: Vec::new(),
             });
         }
 
@@ -1013,6 +1016,7 @@ impl Workspace {
                 uri: obj.uri.clone(),
                 kind: format!("GIT: {}", git_label),
                 definition_range: None,
+                usage_lines: Vec::new(),
             });
         }
 
@@ -1023,13 +1027,25 @@ impl Workspace {
             } else {
                 format!("GVL Read: {}.{}", gvl_access.gvl_name, gvl_access.symbol_name)
             };
+            let definition_range = gvl_obj.map(|g| {
+                g.variables
+                    .iter()
+                    .find(|v| v.name.eq_ignore_ascii_case(&gvl_access.symbol_name))
+                    .map(|v| {
+                        [
+                            SourcePosition::new(v.line, v.start_col),
+                            SourcePosition::new(v.line, v.end_col),
+                        ]
+                    })
+                    .unwrap_or([SourcePosition::new(0, 0), SourcePosition::new(0, 0)])
+            });
             attributes.push(OutlineAttributeDto {
                 uri: gvl_obj
                     .map(|g| g.uri.clone())
                     .unwrap_or_else(|| obj.uri.clone()),
                 kind: access_label,
-                definition_range: gvl_obj
-                    .map(|_| [SourcePosition::new(0, 0), SourcePosition::new(0, 0)]),
+                definition_range,
+                usage_lines: gvl_access.usage_lines,
             });
         }
 
@@ -1122,14 +1138,18 @@ impl Workspace {
     }
 
     pub fn detect_gvl_accesses(&self, obj: &PlcSymbolIr) -> Vec<GvlAccessRecord> {
-        let mut results = Vec::new();
+        let mut results: Vec<GvlAccessRecord> = Vec::new();
         if obj.kind == PlcObjectKind::Gvl {
             return results;
         }
 
         let enclosing_root = self.get_enclosing_root(obj);
-        let mut seen = HashSet::new();
-        for occ in &obj.implementation_chains {
+        let mut seen_idx: HashMap<String, usize> = HashMap::new();
+        for occ in obj
+            .declaration_chains
+            .iter()
+            .chain(obj.implementation_chains.iter())
+        {
             let Some(first) = occ.segments.first() else {
                 continue;
             };
@@ -1137,6 +1157,9 @@ impl Workspace {
             else {
                 continue;
             };
+            if gvl_obj.uri.eq_ignore_ascii_case(&obj.uri) {
+                continue;
+            }
             let symbol_name = if is_direct {
                 occ.segments
                     .get(1)
@@ -1145,6 +1168,11 @@ impl Workspace {
             } else {
                 first.clone()
             };
+            let line = occ
+                .segment_tokens
+                .first()
+                .map(|t| t.start_line)
+                .unwrap_or(occ.line);
 
             let dedup_key = format!(
                 "{}.{}:{}",
@@ -1152,13 +1180,22 @@ impl Workspace {
                 symbol_name.to_ascii_lowercase(),
                 if occ.is_write_target { "W" } else { "R" }
             );
-            if seen.insert(dedup_key) {
+            if let Some(&idx) = seen_idx.get(&dedup_key) {
+                results[idx].usage_lines.push(line);
+            } else {
+                seen_idx.insert(dedup_key, results.len());
                 results.push(GvlAccessRecord {
                     gvl_name: gvl_obj.name.clone(),
                     symbol_name,
                     is_write: occ.is_write_target,
+                    usage_lines: vec![line],
                 });
             }
+        }
+
+        for rec in &mut results {
+            rec.usage_lines.sort_unstable();
+            rec.usage_lines.dedup();
         }
 
         results
@@ -1318,30 +1355,105 @@ impl Workspace {
         }
 
         let enclosing_root = self.get_enclosing_root(obj);
+        if obj.kind != PlcObjectKind::Gvl {
+            for occ in &obj.declaration_chains {
+                let Some(first) = occ.segments.first() else {
+                    continue;
+                };
+                let Some((root_gvl, is_direct)) = self.resolve_gvl_root(obj, enclosing_root, first)
+                else {
+                    continue;
+                };
+                if root_gvl.uri.eq_ignore_ascii_case(&obj.uri) {
+                    continue;
+                }
+                let gvl_label = if is_direct {
+                    occ.segments
+                        .get(1)
+                        .map(|sym| format!("{}.{}", root_gvl.name, sym))
+                        .unwrap_or_else(|| root_gvl.name.clone())
+                } else {
+                    format!("{}.{}", root_gvl.name, first)
+                };
+                let tok_idx = if is_direct && occ.segment_tokens.len() > 1 {
+                    1
+                } else {
+                    0
+                };
+                let root_range = occ
+                    .segment_tokens
+                    .get(tok_idx)
+                    .or_else(|| occ.segment_tokens.first())
+                    .map(|tok| {
+                        [
+                            SourcePosition::new(tok.start_line, tok.start_col),
+                            SourcePosition::new(tok.end_line, tok.end_col),
+                        ]
+                    })
+                    .unwrap_or_else(|| {
+                        [
+                            SourcePosition::new(occ.line, 0),
+                            SourcePosition::new(occ.line, 0),
+                        ]
+                    });
+                push_dep(Some(root_gvl), gvl_label, "call", "access", Some(root_range));
+            }
+        }
+
         for occ in &obj.implementation_chains {
             let full_label = occ.segments.join(".");
             let chain_role = if occ.is_call { "call" } else { "access" };
             let mut seen_targets: HashSet<String> = HashSet::new();
 
-            if occ.is_write_target {
+            if obj.kind != PlcObjectKind::Gvl {
                 if let Some(first) = occ.segments.first() {
-                    if let Some((root_gvl, _)) =
+                    if let Some((root_gvl, is_direct)) =
                         self.resolve_gvl_root(obj, enclosing_root, first)
                     {
                         if !root_gvl.uri.eq_ignore_ascii_case(&obj.uri) {
                             seen_targets.insert(root_gvl.uri.to_ascii_lowercase());
-                            let root_range = occ.segment_tokens.first().map(|tok| {
-                                [
-                                    SourcePosition::new(tok.start_line, tok.start_col),
-                                    SourcePosition::new(tok.end_line, tok.end_col),
-                                ]
-                            });
+                            let tok_idx = if is_direct && occ.segment_tokens.len() > 1 {
+                                1
+                            } else {
+                                0
+                            };
+                            let root_range = occ
+                                .segment_tokens
+                                .get(tok_idx)
+                                .or_else(|| occ.segment_tokens.first())
+                                .map(|tok| {
+                                    [
+                                        SourcePosition::new(tok.start_line, tok.start_col),
+                                        SourcePosition::new(tok.end_line, tok.end_col),
+                                    ]
+                                })
+                                .unwrap_or_else(|| {
+                                    [
+                                        SourcePosition::new(occ.line, 0),
+                                        SourcePosition::new(occ.line, 0),
+                                    ]
+                                });
+                            let gvl_label = if occ.is_write_target && is_direct {
+                                full_label.clone()
+                            } else if is_direct {
+                                occ.segments
+                                    .get(1)
+                                    .map(|sym| format!("{}.{}", root_gvl.name, sym))
+                                    .unwrap_or_else(|| root_gvl.name.clone())
+                            } else {
+                                format!("{}.{}", root_gvl.name, first)
+                            };
+                            let edge_kind = if occ.is_write_target {
+                                "gvlWrite"
+                            } else {
+                                "call"
+                            };
                             push_dep(
                                 Some(root_gvl),
-                                full_label.clone(),
-                                "gvlWrite",
+                                gvl_label,
+                                edge_kind,
                                 "access",
-                                root_range,
+                                Some(root_range),
                             );
                         }
                     }
@@ -1685,7 +1797,12 @@ impl Workspace {
 
                 for candidate in &self.symbols {
                     let cand_root = self.get_enclosing_root(candidate);
-                    for occ in &candidate.implementation_chains {
+                    for occ in candidate
+                        .declaration_chains
+                        .iter()
+                        .filter(|_| owner.kind == PlcObjectKind::Gvl)
+                        .chain(candidate.implementation_chains.iter())
+                    {
                         for (s, (seg, tok)) in occ
                             .segments
                             .iter()

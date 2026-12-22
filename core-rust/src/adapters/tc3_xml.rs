@@ -760,6 +760,7 @@ fn build_plc_symbol(
         implementation_end_line: impl_end,
         var_ranges: Vec::new(),
         variables: Vec::new(),
+        declaration_chains: Vec::new(),
         implementation_chains: Vec::new(),
         members: Vec::new(),
         git_status: crate::adapters::GitChangeKind::None,

@@ -157,6 +157,7 @@ pub struct PlcSymbolIr {
     pub implementation_end_line: usize,
     pub var_ranges: Vec<LineRange>,
     pub variables: Vec<PlcVariable>,
+    pub declaration_chains: Vec<crate::st::parser::ImplementationChainOccurrence>,
     pub implementation_chains: Vec<crate::st::parser::ImplementationChainOccurrence>,
     pub members: Vec<PlcSymbolIr>,
     pub git_status: GitChangeKind,

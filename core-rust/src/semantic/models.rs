@@ -22,6 +22,8 @@ pub struct OutlineAttributeDto {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub definition_range: Option<[SourcePosition; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usage_lines: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +78,7 @@ pub struct GvlAccessRecord {
     pub gvl_name: String,
     pub symbol_name: String,
     pub is_write: bool,
+    pub usage_lines: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

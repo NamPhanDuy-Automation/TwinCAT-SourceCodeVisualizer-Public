@@ -1,4 +1,9 @@
+import { MAX_ZOOM, MIN_ZOOM } from "../canvas/viewport.ts";
 import type { EdgeStyleMode } from "../types.ts";
+
+export interface StatusBarOptions {
+  onSetZoomScale?: (nextScale: number) => void;
+}
 
 export class StatusBar {
   readonly el: HTMLElement;
@@ -7,8 +12,16 @@ export class StatusBar {
   private readonly countsEl: HTMLElement;
   private readonly edgeModeEl: HTMLElement;
   private readonly zoomEl: HTMLElement;
+  private readonly zoomBtn: HTMLButtonElement;
+  private readonly zoomInput: HTMLInputElement;
+  private readonly lodEl: HTMLElement;
+  private readonly onSetZoomScale?: (nextScale: number) => void;
+  private currentZoom = 1;
+  private isEditingZoom = false;
+  private editFinished = false;
 
-  constructor(hostEl: HTMLElement) {
+  constructor(hostEl: HTMLElement, options: StatusBarOptions = {}) {
+    this.onSetZoomScale = options.onSetZoomScale;
     this.el = document.createElement("footer");
     this.el.className = "tc-statusbar";
     this.el.setAttribute("role", "status");
@@ -45,6 +58,25 @@ export class StatusBar {
     this.zoomEl = document.createElement("span");
     this.zoomEl.className = "tc-status-item tc-status-zoom";
 
+    this.zoomBtn = document.createElement("button");
+    this.zoomBtn.type = "button";
+    this.zoomBtn.className = "tc-status-zoom-btn";
+    this.zoomBtn.title = "Click to set zoom (%)";
+
+    this.zoomInput = document.createElement("input");
+    this.zoomInput.type = "text";
+    this.zoomInput.className = "tc-status-zoom-input";
+    this.zoomInput.inputMode = "decimal";
+    this.zoomInput.setAttribute("aria-label", "Zoom percentage");
+    this.zoomInput.hidden = true;
+
+    this.lodEl = document.createElement("span");
+    this.lodEl.className = "tc-status-lod";
+
+    this.zoomEl.appendChild(this.zoomBtn);
+    this.zoomEl.appendChild(this.zoomInput);
+    this.zoomEl.appendChild(this.lodEl);
+
     telemetry.appendChild(this.countsEl);
     telemetry.appendChild(sep1);
     telemetry.appendChild(this.edgeModeEl);
@@ -57,10 +89,72 @@ export class StatusBar {
     this.el.appendChild(telemetry);
     hostEl.appendChild(this.el);
 
+    this.bindZoomEditor();
     this.setWorkspace(null, null);
     this.setCounts(0, 0);
     this.setEdgeStyle("smoothstep");
     this.setViewport(1, false);
+  }
+
+  private bindZoomEditor(): void {
+    this.zoomBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+    this.zoomBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.enterZoomEdit();
+    });
+
+    this.zoomInput.addEventListener("mousedown", (e) => e.stopPropagation());
+    this.zoomInput.addEventListener("keyup", (e) => e.stopPropagation());
+    this.zoomInput.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        this.commitZoomEdit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.cancelZoomEdit();
+      }
+    });
+    this.zoomInput.addEventListener("blur", () => {
+      if (this.isEditingZoom && !this.editFinished) {
+        this.commitZoomEdit();
+      }
+    });
+  }
+
+  private enterZoomEdit(): void {
+    if (this.isEditingZoom) return;
+    this.isEditingZoom = true;
+    this.editFinished = false;
+    this.zoomBtn.hidden = true;
+    this.zoomInput.hidden = false;
+    this.zoomInput.value = String(Math.round(this.currentZoom * 100));
+    this.zoomInput.focus();
+    this.zoomInput.select();
+  }
+
+  private exitZoomEdit(): void {
+    this.isEditingZoom = false;
+    this.editFinished = true;
+    this.zoomInput.hidden = true;
+    this.zoomBtn.hidden = false;
+  }
+
+  private cancelZoomEdit(): void {
+    if (!this.isEditingZoom) return;
+    this.exitZoomEdit();
+  }
+
+  private commitZoomEdit(): void {
+    if (!this.isEditingZoom) return;
+    const raw = this.zoomInput.value.trim();
+    this.exitZoomEdit();
+    const match = raw.match(/^([0-9]+(?:\.[0-9]+)?)\s*%?$/);
+    if (!match) return;
+    const pct = Number(match[1]);
+    if (!Number.isFinite(pct) || pct <= 0) return;
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, pct / 100));
+    this.onSetZoomScale?.(clamped);
   }
 
   setWorkspace(name?: string | null, fullPath?: string | null): void {
@@ -93,8 +187,10 @@ export class StatusBar {
   }
 
   setViewport(zoom: number, isCompact: boolean): void {
+    this.currentZoom = zoom;
     const pct = Math.round(zoom * 100);
-    this.zoomEl.textContent = `${pct}% · ${isCompact ? "COMPACT" : "FULL"}`;
+    this.zoomBtn.textContent = `${pct}%`;
+    this.lodEl.textContent = ` · ${isCompact ? "COMPACT" : "FULL"}`;
     this.zoomEl.classList.toggle("is-compact", isCompact);
   }
 }

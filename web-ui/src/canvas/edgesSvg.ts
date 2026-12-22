@@ -264,7 +264,13 @@ export class EdgesSvgLayer {
 
       const group = document.createElementNS(SVG_NS, "g");
 
+      const pathClasses = ["tc-edge-path"];
+      if (isHighlighted) pathClasses.push("is-focused");
+      if (edge.edgeKind === "extends") pathClasses.push("is-extends");
+      else if (edge.edgeKind === "implements") pathClasses.push("is-implements");
+
       const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("class", pathClasses.join(" "));
       path.setAttribute("d", geom.d);
       path.setAttribute("fill", "none");
       path.setAttribute("stroke", color);

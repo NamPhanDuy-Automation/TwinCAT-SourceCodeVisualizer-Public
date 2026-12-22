@@ -94,6 +94,8 @@ const URI = {
   ST_CFG: "file:///C:/TwinCAT/SamplePlc/DUTs/ST_AxisConfig.TcDUT",
   E_STATE: "file:///C:/TwinCAT/SamplePlc/DUTs/E_AxisState.TcDUT",
   GVL_IO: "file:///C:/TwinCAT/SamplePlc/GVLs/GVL_IO.TcGVL",
+  PRG_AXIS_CTRL: "file:///C:/TwinCAT/SamplePlc/POUs/PRG_AxisCtrl.TcPOU",
+  GVL_AXIS_CTRL: "file:///C:/TwinCAT/SamplePlc/GVLs/GVL_AXIS_CTRL.TcGVL",
   PROJ: "file:///C:/TwinCAT/SamplePlc/SamplePlc.plcproj"
 };
 
@@ -109,8 +111,18 @@ const SYMBOLS: Record<string, OutlineSymbolDto> = {
       varRanges: [{ startLine: 1, endLine: 5 }],
       attributes: [
         { uri: URI.MAIN, kind: "GIT: Modified" },
-        { uri: URI.GVL_IO, kind: "GVL Read: GVL_IO.bEmergencyStop", definitionRange: [{ line: 0, character: 0 }, { line: 0, character: 0 }] },
-        { uri: URI.GVL_IO, kind: "GVL Write: GVL_IO.bRunLight", definitionRange: [{ line: 0, character: 0 }, { line: 0, character: 0 }] }
+        {
+          uri: URI.GVL_IO,
+          kind: "GVL Read: GVL_IO.bEmergencyStop",
+          definitionRange: [{ line: 2, character: 4 }, { line: 2, character: 18 }],
+          usageLines: [6]
+        },
+        {
+          uri: URI.GVL_IO,
+          kind: "GVL Write: GVL_IO.bRunLight",
+          definitionRange: [{ line: 3, character: 4 }, { line: 3, character: 13 }],
+          usageLines: [7]
+        }
       ]
     }
   ),
@@ -195,10 +207,140 @@ const SYMBOLS: Record<string, OutlineSymbolDto> = {
     `{attribute 'qualified_only'}\nVAR_GLOBAL\n    bEmergencyStop AT %I* : BOOL; // Hardwired E-Stop input\n    bRunLight      AT %Q* : BOOL := FALSE;\nEND_VAR`,
     ``,
     { varRanges: [{ startLine: 1, endLine: 4 }] }
+  ),
+  [URI.PRG_AXIS_CTRL]: makeSymbol(
+    "PRG_AxisCtrl",
+    "Program",
+    URI.PRG_AXIS_CTRL,
+    [
+      "PROGRAM PRG_AxisCtrl",
+      "VAR",
+      "    bInit : BOOL := FALSE;",
+      "    iIdx : INT := 0;",
+      "    sMsg : STRING(80);",
+      "    rSpeed : REAL := 0.0;",
+      "    bFaultLatch : BOOL := FALSE;",
+      "    nTicks : UDINT := 0;",
+      "END_VAR"
+    ].join("\n"),
+    [
+      "// Sync system timestamp from GVL",
+      "GVL_AXIS_CTRL.gfbLocalTime();",
+      "GVL_AXIS_CTRL.gsLocalTime := '2026-12-23';",
+      "GVL_AXIS_CTRL.gdtLocalTime := DT#2026-12-23-01:00:00;",
+      "sMsg := DT_TO_STRING(GVL_AXIS_CTRL.gdtLocalTime);",
+      "// Axis configuration and limits",
+      "iIdx := GVL_AXIS_CTRL.gciMaxAxis;",
+      "bFaultLatch := GVL_AXIS_CTRL.gstAxisControl.bError;",
+      "GVL_AXIS_CTRL.gstAxisControl.bEnable := TRUE;",
+      "rSpeed := GVL_AXIS_CTRL.gstAxisParam.fVelocity;",
+      "rSpeed := GVL_AXIS_CTRL.gstHomeParam.fSearchVel;",
+      "GVL_AXIS_CTRL.gbyAxisIdxGearIn := 1;",
+      "iIdx := GVL_AXIS_CTRL.gbyAxisIdxGearIn;",
+      "// Execute controller",
+      "GVL_AXIS_CTRL.gfbAxisController := GVL_AXIS_CTRL.gfbAxisController;",
+      "rSpeed := GVL_AXIS_CTRL.gstAxisGearParam.fRatio;",
+      "rSpeed := GVL_AXIS_CTRL.gstAxisGearMultiMasterParam.fScale;",
+      "GVL_AXIS_CTRL.gbyAxisIdxGearInMultiMaster := 2;",
+      "GVL_AXIS_CTRL.gbyAxisIdxCamIn := 3;",
+      "iIdx := GVL_AXIS_CTRL.gbyAxisIdxCamIn;",
+      "rSpeed := GVL_AXIS_CTRL.gstAxisCamParam.fOffset;",
+      "rSpeed := GVL_AXIS_CTRL.gstMotionOptions.fJerk;",
+      "// Logging & status",
+      "IF GVL_AXIS_CTRL.gbEnableLogging THEN",
+      "    sMsg := GVL_AXIS_CTRL.gatMessages[GVL_AXIS_CTRL.giMsgIndex];",
+      "    iIdx := GVL_AXIS_CTRL.gciMaxMessage;",
+      "END_IF",
+      "bFaultLatch := GVL_AXIS_CTRL.gbAxisFault;",
+      "rSpeed := GVL_AXIS_CTRL.grOverridePct;",
+      "GVL_AXIS_CTRL.gnCycleCount := GVL_AXIS_CTRL.gnCycleCount + 1;",
+      "nTicks := GVL_AXIS_CTRL.gnCycleCount;",
+      "// Final refresh",
+      "GVL_AXIS_CTRL.gstAxisControl.bReset := FALSE;"
+    ].join("\n"),
+    {
+      varRanges: [{ startLine: 1, endLine: 8 }],
+      attributes: [
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gfbLocalTime", definitionRange: [{ line: 6, character: 4 }, { line: 6, character: 16 }], usageLines: [10] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Write: GVL_AXIS_CTRL.gsLocalTime", definitionRange: [{ line: 7, character: 4 }, { line: 7, character: 15 }], usageLines: [11] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Write: GVL_AXIS_CTRL.gdtLocalTime", definitionRange: [{ line: 8, character: 4 }, { line: 8, character: 16 }], usageLines: [12] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gdtLocalTime", definitionRange: [{ line: 8, character: 4 }, { line: 8, character: 16 }], usageLines: [13] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gciMaxAxis", definitionRange: [{ line: 2, character: 4 }, { line: 2, character: 14 }], usageLines: [15] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gstAxisControl", definitionRange: [{ line: 9, character: 4 }, { line: 9, character: 18 }], usageLines: [16] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Write: GVL_AXIS_CTRL.gstAxisControl", definitionRange: [{ line: 9, character: 4 }, { line: 9, character: 18 }], usageLines: [17, 41] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gstAxisParam", definitionRange: [{ line: 10, character: 4 }, { line: 10, character: 16 }], usageLines: [18] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gstHomeParam", definitionRange: [{ line: 11, character: 4 }, { line: 11, character: 16 }], usageLines: [19] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Write: GVL_AXIS_CTRL.gbyAxisIdxGearIn", definitionRange: [{ line: 12, character: 4 }, { line: 12, character: 20 }], usageLines: [20] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gbyAxisIdxGearIn", definitionRange: [{ line: 12, character: 4 }, { line: 12, character: 20 }], usageLines: [21] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Write: GVL_AXIS_CTRL.gfbAxisController", definitionRange: [{ line: 13, character: 4 }, { line: 13, character: 21 }], usageLines: [23] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gfbAxisController", definitionRange: [{ line: 13, character: 4 }, { line: 13, character: 21 }], usageLines: [23] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gstAxisGearParam", definitionRange: [{ line: 14, character: 4 }, { line: 14, character: 20 }], usageLines: [24] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gstAxisGearMultiMasterParam", definitionRange: [{ line: 15, character: 4 }, { line: 15, character: 31 }], usageLines: [25] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Write: GVL_AXIS_CTRL.gbyAxisIdxGearInMultiMaster", definitionRange: [{ line: 16, character: 4 }, { line: 16, character: 31 }], usageLines: [26] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Write: GVL_AXIS_CTRL.gbyAxisIdxCamIn", definitionRange: [{ line: 17, character: 4 }, { line: 17, character: 19 }], usageLines: [27] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gbyAxisIdxCamIn", definitionRange: [{ line: 17, character: 4 }, { line: 17, character: 19 }], usageLines: [28] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gstAxisCamParam", definitionRange: [{ line: 18, character: 4 }, { line: 18, character: 19 }], usageLines: [29] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gstMotionOptions", definitionRange: [{ line: 19, character: 4 }, { line: 19, character: 20 }], usageLines: [30] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gbEnableLogging", definitionRange: [{ line: 20, character: 4 }, { line: 20, character: 19 }], usageLines: [32] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gatMessages", definitionRange: [{ line: 22, character: 4 }, { line: 22, character: 15 }], usageLines: [33] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.giMsgIndex", definitionRange: [{ line: 21, character: 4 }, { line: 21, character: 14 }], usageLines: [33] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gciMaxMessage", definitionRange: [{ line: 3, character: 4 }, { line: 3, character: 17 }], usageLines: [34] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gbAxisFault", definitionRange: [{ line: 23, character: 4 }, { line: 23, character: 15 }], usageLines: [36] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.grOverridePct", definitionRange: [{ line: 24, character: 4 }, { line: 24, character: 17 }], usageLines: [37] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Write: GVL_AXIS_CTRL.gnCycleCount", definitionRange: [{ line: 25, character: 4 }, { line: 25, character: 16 }], usageLines: [38] },
+        { uri: URI.GVL_AXIS_CTRL, kind: "GVL Read: GVL_AXIS_CTRL.gnCycleCount", definitionRange: [{ line: 25, character: 4 }, { line: 25, character: 16 }], usageLines: [38, 39] }
+      ]
+    }
+  ),
+  [URI.GVL_AXIS_CTRL]: makeSymbol(
+    "GVL_AXIS_CTRL",
+    "GVL",
+    URI.GVL_AXIS_CTRL,
+    [
+      "{attribute 'qualified_only'}",
+      "VAR_GLOBAL CONSTANT",
+      "    gciMaxAxis : INT := 8;",
+      "    gciMaxMessage : INT := 32;",
+      "END_VAR",
+      "VAR_GLOBAL",
+      "    gfbLocalTime : FB_LocalSystemTime;",
+      "    gsLocalTime : STRING(32);",
+      "    gdtLocalTime : DATE_AND_TIME;",
+      "    gstAxisControl : ST_AxisController;",
+      "    gstAxisParam : ST_AxisParam;",
+      "    gstHomeParam : ST_HomeParam;",
+      "    gbyAxisIdxGearIn : BYTE := 1;",
+      "    gfbAxisController : FB_Axis;",
+      "    gstAxisGearParam : ST_GearParam;",
+      "    gstAxisGearMultiMasterParam : ST_GearMultiMasterParam;",
+      "    gbyAxisIdxGearInMultiMaster : BYTE := 2;",
+      "    gbyAxisIdxCamIn : BYTE := 3;",
+      "    gstAxisCamParam : ST_CamParam;",
+      "    gstMotionOptions : ST_MotionOptions;",
+      "    gbEnableLogging : BOOL := TRUE;",
+      "    giMsgIndex : INT := 0;",
+      "    gatMessages : ARRAY[0..31] OF STRING(80);",
+      "    gbAxisFault : BOOL := FALSE;",
+      "    grOverridePct : REAL := 100.0;",
+      "    gnCycleCount : UDINT := 0;",
+      "END_VAR"
+    ].join("\n"),
+    "",
+    { varRanges: [{ startLine: 1, endLine: 4 }, { startLine: 5, endLine: 26 }] }
   )
 };
 
-const ROOT_URIS = [URI.MAIN, URI.FB_AXIS, URI.FB_BASE, URI.I_AXIS, URI.ST_CFG, URI.E_STATE, URI.GVL_IO];
+const ROOT_URIS = [
+  URI.MAIN,
+  URI.PRG_AXIS_CTRL,
+  URI.FB_AXIS,
+  URI.FB_BASE,
+  URI.I_AXIS,
+  URI.ST_CFG,
+  URI.E_STATE,
+  URI.GVL_IO,
+  URI.GVL_AXIS_CTRL
+];
 const PARENT_BY_URI: Record<string, string> = {
   [URI.MOVE_ABS]: "FB_Axis",
   [URI.ENABLE]: "FB_BaseAxis"
@@ -265,6 +407,27 @@ export function simulateMockSaveInsertLines(
   return { outline: structuredClone(sym), shiftedLines: n };
 }
 
+function buildMockAxisCtrlGvlOccurrences(): NonNullable<AutoExpandGraphDto["edges"][number]["occurrences"]> {
+  const sym = SYMBOLS[URI.PRG_AXIS_CTRL];
+  if (!sym) return [];
+  const list: NonNullable<AutoExpandGraphDto["edges"][number]["occurrences"]> = [];
+  const seen = new Set<string>();
+  for (const attr of sym.attributes) {
+    const isWrite = attr.kind.startsWith("GVL Write: ");
+    const isRead = !isWrite && attr.kind.startsWith("GVL Read: ");
+    if (!isRead && !isWrite) continue;
+    const label = attr.kind.slice(isWrite ? "GVL Write: ".length : "GVL Read: ".length);
+    for (const ln of attr.usageLines ?? []) {
+      const k = `${ln}:${label.toLowerCase()}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push({ label, anchorLine: ln, role: "access" });
+    }
+  }
+  list.sort((a, b) => a.anchorLine - b.anchorLine || a.label.localeCompare(b.label));
+  return list;
+}
+
 export function handleMockRpc(method: string, params: Record<string, unknown>): unknown {
   switch (method) {
     case "workspace/load": {
@@ -321,6 +484,7 @@ export function handleMockRpc(method: string, params: Record<string, unknown>): 
       else if (seg === "moveabs") target = SYMBOLS[URI.MOVE_ABS];
       else if (seg === "enable") target = SYMBOLS[URI.ENABLE];
       else if (seg === "gvl_io" || seg === "bemergencystop" || seg === "brunlight") target = SYMBOLS[URI.GVL_IO];
+      else if (chain.toLowerCase().startsWith("gvl_axis_ctrl")) target = SYMBOLS[URI.GVL_AXIS_CTRL];
       else if (seg === "stcfg" || seg === "stconfig" || seg === "st_axisconfig" || seg === "ftargetpos") target = SYMBOLS[URI.ST_CFG];
       else if (seg === "fb_baseaxis" || seg === "_benabled") target = SYMBOLS[URI.FB_BASE];
       else if (seg === "i_axis") target = SYMBOLS[URI.I_AXIS];
@@ -417,6 +581,31 @@ export function handleMockRpc(method: string, params: Record<string, unknown>): 
           isNavigable: false
         } satisfies VariableInspectionDto;
       }
+      if (src.uri === URI.PRG_AXIS_CTRL && chain.startsWith("gvl_axis_ctrl.")) {
+        const gvlVar = chain.split(".")[1] ?? "";
+        const gvlSym = SYMBOLS[URI.GVL_AXIS_CTRL];
+        const attr = src.attributes.find((a) => {
+          if (!a.kind.startsWith("GVL Read: ") && !a.kind.startsWith("GVL Write: ")) return false;
+          const v = a.kind.slice(a.kind.indexOf(": ") + 2).toLowerCase();
+          return v === `gvl_axis_ctrl.${gvlVar}`;
+        });
+        const defLine = (attr?.definitionRange?.[0]?.line ?? 0) + 1;
+        return {
+          name: gvlVar,
+          typeName: "GVL_VAR",
+          initialValue: null,
+          scope: "VAR_GLOBAL (GVL_AXIS_CTRL)",
+          declaredIn: {
+            qualifiedName: gvlSym.displayText,
+            uri: URI.GVL_AXIS_CTRL,
+            line: defLine,
+            physicalLine: defLine + 5
+          },
+          docComment: null,
+          typeTargetUri: null,
+          isNavigable: false
+        } satisfies VariableInspectionDto;
+      }
       return null;
     }
     case "graph/autoExpand": {
@@ -471,6 +660,23 @@ export function handleMockRpc(method: string, params: Record<string, unknown>): 
         ];
         return { rootUri: root.uri, nodes, edges } satisfies AutoExpandGraphDto;
       }
+      if (root.uri === URI.PRG_AXIS_CTRL) {
+        const occs = buildMockAxisCtrlGvlOccurrences();
+        return {
+          rootUri: root.uri,
+          nodes: [SYMBOLS[URI.PRG_AXIS_CTRL], SYMBOLS[URI.GVL_AXIS_CTRL]],
+          edges: [
+            {
+              sourceUri: URI.PRG_AXIS_CTRL,
+              targetUri: URI.GVL_AXIS_CTRL,
+              label: "GVL_AXIS_CTRL.gstAxisControl.bReset",
+              edgeKind: "gvlWrite",
+              anchorRange: [{ line: 41, character: 0 }, { line: 41, character: 35 }],
+              occurrences: occs
+            }
+          ]
+        } satisfies AutoExpandGraphDto;
+      }
       return { rootUri: root.uri, nodes: [root], edges: [] } satisfies AutoExpandGraphDto;
     }
     case "graph/linkOpenWindows": {
@@ -496,6 +702,15 @@ export function handleMockRpc(method: string, params: Record<string, unknown>): 
             { label: "eState", anchorLine: 7, role: "decl" },
             { label: "eStateRequested", anchorLine: 8, role: "decl" }
           ]
+        },
+        {
+          sourceUri: URI.PRG_AXIS_CTRL,
+          targetUri: URI.GVL_AXIS_CTRL,
+          direction: "outgoing",
+          label: "GVL_AXIS_CTRL.gstAxisControl.bReset",
+          edgeKind: "gvlWrite",
+          anchorRange: [{ line: 41, character: 0 }, { line: 41, character: 35 }],
+          occurrences: buildMockAxisCtrlGvlOccurrences()
         }
       ];
       return all

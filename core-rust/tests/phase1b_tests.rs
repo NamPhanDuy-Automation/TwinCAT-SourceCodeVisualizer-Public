@@ -1053,3 +1053,176 @@ fn live_sync_workspace_reload_and_get_summary_track_new_and_deleted_pous() {
         .iter()
         .any(|u| u.as_str().unwrap_or("").ends_with("FB_Added.TcPOU")));
 }
+
+#[test]
+fn gvl_occurrences_and_usage_lines_cover_reads_writes_structs_unqualified_and_decl() {
+    let tmp = TempDirGuard::new("TcVisGvlOccurrences");
+    write_file(
+        &tmp.dir.join("ST_AxisCtrl.TcDUT"),
+        r#"<TcPlcObject><DUT Name="ST_AxisCtrl"><Declaration><![CDATA[TYPE ST_AxisCtrl :
+STRUCT
+    fPos : LREAL;
+END_STRUCT
+END_TYPE]]></Declaration></DUT></TcPlcObject>"#,
+    );
+    write_file(
+        &tmp.dir.join("GVL_Axis.TcGVL"),
+        r#"<TcPlcObject><GVL Name="GVL_Axis"><Declaration><![CDATA[VAR_GLOBAL CONSTANT
+    cMax : INT := 4;
+END_VAR
+VAR_GLOBAL
+    bEnable : BOOL;
+    gstCtrl : ST_AxisCtrl;
+    g_nCount : INT;
+END_VAR]]></Declaration></GVL></TcPlcObject>"#,
+    );
+    write_file(
+        &tmp.dir.join("PRG_Axis.TcPOU"),
+        concat!(
+            "<TcPlcObject><POU Name=\"PRG_Axis\"><Declaration><![CDATA[",
+            "(* Header comment *)\n",
+            "PROGRAM PRG_Axis\n",
+            "VAR\n",
+            "    // Comment before decl\n",
+            "    aPos : ARRAY[1..GVL_Axis.cMax] OF LREAL;\n",
+            "    bLocal : BOOL;\n",
+            "END_VAR",
+            "]]></Declaration><Implementation><ST><![CDATA[",
+            "// Implementation comment\n",
+            "bLocal := GVL_Axis.bEnable;\n",
+            "GVL_Axis.bEnable := FALSE;\n",
+            "GVL_Axis.gstCtrl.fPos := 12.5;\n",
+            "aPos[1] := GVL_Axis.gstCtrl.fPos;\n",
+            "GVL_Axis.bEnable := TRUE;\n",
+            "g_nCount := g_nCount + 1;\n",
+            "]]></ST></Implementation></POU></TcPlcObject>",
+        ),
+    );
+
+    let mut ws = Workspace::new();
+    ws.load_path(&tmp.dir);
+    let prg = ws.get_by_name("PRG_Axis").expect("PRG_Axis");
+    let gvl = ws.get_by_name("GVL_Axis").expect("GVL_Axis");
+    let prg_uri = prg.uri.clone();
+    let gvl_uri = gvl.uri.clone();
+
+    // Virtual lines in PRG_Axis:
+    // 0: (* Header comment *)
+    // 1: PROGRAM PRG_Axis
+    // 2: VAR
+    // 3:     // Comment before decl
+    // 4:     aPos : ARRAY[1..GVL_Axis.cMax] OF LREAL;
+    // 5:     bLocal : BOOL;
+    // 6: END_VAR
+    // 7: // Implementation comment
+    // 8: bLocal := GVL_Axis.bEnable;
+    // 9: GVL_Axis.bEnable := FALSE;
+    // 10: GVL_Axis.gstCtrl.fPos := 12.5;
+    // 11: aPos[1] := GVL_Axis.gstCtrl.fPos;
+    // 12: GVL_Axis.bEnable := TRUE;
+    // 13: g_nCount := g_nCount + 1;
+    let accesses = ws.detect_gvl_accesses(prg);
+    let c_max = accesses
+        .iter()
+        .find(|a| a.symbol_name == "cMax" && !a.is_write)
+        .expect("GVL_Axis.cMax read in decl");
+    assert_eq!(c_max.usage_lines, vec![4]);
+
+    let b_en_r = accesses
+        .iter()
+        .find(|a| a.symbol_name == "bEnable" && !a.is_write)
+        .expect("GVL_Axis.bEnable read");
+    assert_eq!(b_en_r.usage_lines, vec![8]);
+
+    let b_en_w = accesses
+        .iter()
+        .find(|a| a.symbol_name == "bEnable" && a.is_write)
+        .expect("GVL_Axis.bEnable write");
+    assert_eq!(b_en_w.usage_lines, vec![9, 12]);
+
+    let gst_w = accesses
+        .iter()
+        .find(|a| a.symbol_name == "gstCtrl" && a.is_write)
+        .expect("GVL_Axis.gstCtrl write");
+    assert_eq!(gst_w.usage_lines, vec![10]);
+
+    let gst_r = accesses
+        .iter()
+        .find(|a| a.symbol_name == "gstCtrl" && !a.is_write)
+        .expect("GVL_Axis.gstCtrl read");
+    assert_eq!(gst_r.usage_lines, vec![11]);
+
+    let unqual_w = accesses
+        .iter()
+        .find(|a| a.symbol_name == "g_nCount" && a.is_write)
+        .expect("unqualified g_nCount write");
+    assert_eq!(unqual_w.usage_lines, vec![13]);
+
+    let unqual_r = accesses
+        .iter()
+        .find(|a| a.symbol_name == "g_nCount" && !a.is_write)
+        .expect("unqualified g_nCount read");
+    assert_eq!(unqual_r.usage_lines, vec![13]);
+
+    // Check outline attributes carry usage_lines and exact target definition_range
+    let outline = ws.build_symbol_outline(prg);
+    let b_en_write_attr = outline
+        .attributes
+        .iter()
+        .find(|a| a.kind == "GVL Write: GVL_Axis.bEnable")
+        .expect("GVL Write: GVL_Axis.bEnable attr");
+    assert_eq!(b_en_write_attr.usage_lines, vec![9, 12]);
+    let def_range = b_en_write_attr
+        .definition_range
+        .expect("definition_range for bEnable");
+    assert_eq!(def_range[0].line, 4, "bEnable declared on line 4 of GVL_Axis");
+
+    let c_max_attr = outline
+        .attributes
+        .iter()
+        .find(|a| a.kind == "GVL Read: GVL_Axis.cMax")
+        .expect("GVL Read: GVL_Axis.cMax attr");
+    assert_eq!(c_max_attr.usage_lines, vec![4]);
+    assert_eq!(c_max_attr.definition_range.unwrap()[0].line, 1);
+
+    // Check occurrences on PRG_Axis -> GVL_Axis edge
+    let links = ws.compute_links_between_open_windows(
+        &[prg_uri.clone(), gvl_uri.clone()],
+        Some(&prg_uri),
+        "outgoing",
+    );
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].edge_kind, "gvlWrite");
+    let occs = &links[0].occurrences;
+    assert!(
+        occs.iter().all(|o| o.role == "access"),
+        "all GVL occurrences must have role='access': {:?}",
+        occs
+    );
+    let pairs: Vec<(usize, &str)> = occs
+        .iter()
+        .map(|o| (o.anchor_line, o.label.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            (4, "GVL_Axis.cMax"),
+            (8, "GVL_Axis.bEnable"),
+            (9, "GVL_Axis.bEnable"),
+            (10, "GVL_Axis.gstCtrl.fPos"),
+            (11, "GVL_Axis.gstCtrl"),
+            (12, "GVL_Axis.bEnable"),
+            (13, "GVL_Axis.g_nCount"),
+        ],
+        "unexpected GVL occurrences: {:?}",
+        occs
+    );
+
+    let graph = ws.build_auto_expand_graph("PRG_Axis", 1).expect("autoExpand");
+    let edge = graph
+        .edges
+        .iter()
+        .find(|e| e.target_uri.eq_ignore_ascii_case(&gvl_uri))
+        .expect("edge PRG_Axis -> GVL_Axis");
+    assert_eq!(edge.occurrences, *occs);
+}

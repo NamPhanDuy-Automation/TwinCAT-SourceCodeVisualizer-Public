@@ -158,6 +158,7 @@ fn extract_var_ranges_and_variables(
 ) {
     sym.variables.clear();
     sym.var_ranges.clear();
+    sym.declaration_chains.clear();
 
     let mut current_section: Option<String> = None;
     let mut current_var_start_line: Option<usize> = None;
@@ -240,6 +241,13 @@ fn extract_var_ranges_and_variables(
                 let type_start = look + 1;
                 let (type_name, raw_type_text, initial_value, stmt_end) =
                     extract_type_and_init(&sym.virtual_text, tokens, type_start);
+
+                if type_start < stmt_end {
+                    extract_declaration_chains_slice(
+                        &tokens[type_start..stmt_end],
+                        &mut sym.declaration_chains,
+                    );
+                }
 
                 let stmt_end_line = tokens
                     .get(stmt_end)
@@ -585,6 +593,82 @@ pub fn find_dotted_chain_at(
             segments,
             selected_segment_index,
         })
+    }
+}
+
+fn extract_declaration_chains_slice(
+    tokens: &[StToken],
+    results: &mut Vec<ImplementationChainOccurrence>,
+) {
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let t = &tokens[i];
+        if matches!(t.kind, StTokenKind::Comment | StTokenKind::Pragma) {
+            i += 1;
+            continue;
+        }
+        if t.kind == StTokenKind::Identifier
+            || (t.kind == StTokenKind::Keyword
+                && (t.text.eq_ignore_ascii_case("THIS") || t.text.eq_ignore_ascii_case("SUPER")))
+        {
+            let mut occ = ImplementationChainOccurrence {
+                segments: vec![t.text.clone()],
+                segment_tokens: vec![t.clone()],
+                line: t.start_line,
+                is_write_target: false,
+                is_call: false,
+            };
+
+            let mut cur = i;
+            let mut advanced_to = i + 1;
+            while cur + 1 < tokens.len() {
+                let mut next = cur + 1;
+                if tokens[next].kind == StTokenKind::Caret {
+                    next += 1;
+                }
+                if next < tokens.len() && tokens[next].kind == StTokenKind::LBracket {
+                    let inner_start = next + 1;
+                    let mut depth = 1usize;
+                    next += 1;
+                    while next < tokens.len() && depth > 0 {
+                        if tokens[next].kind == StTokenKind::LBracket {
+                            depth += 1;
+                        } else if tokens[next].kind == StTokenKind::RBracket {
+                            depth -= 1;
+                        }
+                        next += 1;
+                    }
+                    let inner_end = if depth == 0 { next.saturating_sub(1) } else { next };
+                    if inner_start < inner_end {
+                        extract_declaration_chains_slice(&tokens[inner_start..inner_end], results);
+                    }
+                }
+
+                if next + 1 < tokens.len()
+                    && tokens[next].kind == StTokenKind::Dot
+                    && matches!(
+                        tokens[next + 1].kind,
+                        StTokenKind::Identifier | StTokenKind::Keyword
+                    )
+                {
+                    occ.segments.push(tokens[next + 1].text.clone());
+                    occ.segment_tokens.push(tokens[next + 1].clone());
+                    cur = next + 1;
+                    advanced_to = cur + 1;
+                    continue;
+                }
+
+                advanced_to = next;
+                break;
+            }
+
+            if !occ.segments.is_empty() {
+                results.push(occ);
+            }
+            i = if advanced_to <= i { i + 1 } else { advanced_to };
+            continue;
+        }
+        i += 1;
     }
 }
 

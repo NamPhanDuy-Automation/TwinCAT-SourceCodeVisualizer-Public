@@ -168,6 +168,21 @@ export class CanvasViewport {
     this.applyTransform(false);
   }
 
+  setScaleCentered(nextScale: number): void {
+    if (!Number.isFinite(nextScale) || nextScale <= 0) return;
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextScale));
+    const vpRect = this.rootEl.getBoundingClientRect();
+    const cx = vpRect.width > 0 ? vpRect.width / 2 : 0;
+    const cy = vpRect.height > 0 ? vpRect.height / 2 : 0;
+    const worldX = (cx - this.state.x) / this.state.zoom;
+    const worldY = (cy - this.state.y) / this.state.zoom;
+    this.state.zoom = clamped;
+    this.state.x = cx - worldX * clamped;
+    this.state.y = cy - worldY * clamped;
+    this.clearWheelSettleTimer();
+    this.applyTransform(false);
+  }
+
   screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.rootEl.getBoundingClientRect();
     return {
@@ -434,6 +449,7 @@ export class CanvasViewport {
 
     const isCompact = this.isCompactLod();
     this.rootEl.dataset.lod = isCompact ? "compact" : "full";
+    this.rootEl.style.setProperty("--tc-zoom", String(Number(this.state.zoom.toFixed(4))));
 
     const gridStep = Math.max(8, 24 * this.state.zoom);
     this.rootEl.style.backgroundSize = `${gridStep}px ${gridStep}px`;

@@ -1,6 +1,26 @@
 import { renderHighlightedLines } from "../syntax/iecst.ts";
 import type { OutlineFileDto, OutlineSymbolDto } from "../types.ts";
 
+export interface GvlAccessClickInfo {
+  sourceUri: string;
+  targetUri: string;
+  qualifiedVar: string;
+  usageLine?: number;
+  definitionLine?: number;
+  isWrite: boolean;
+}
+
+interface MergedGvlBadge {
+  key: string;
+  uri: string;
+  qualifiedVar: string;
+  hasRead: boolean;
+  hasWrite: boolean;
+  usageLines: number[];
+  definitionLine?: number;
+  hasDefinition: boolean;
+}
+
 export interface CardCallbacks {
   getZoom: () => number;
   onSelect: (uri: string) => void;
@@ -18,6 +38,7 @@ export interface CardCallbacks {
   onGeometryChange: (uri: string) => void;
   onNavigateIdent: (uri: string, line: number, col: number, identText?: string) => void;
   onOpenMember: (uri: string) => void;
+  onOpenGvlAccess?: (info: GvlAccessClickInfo) => void;
   onOpenParent: (uri: string) => void;
   onShowInCode: (uri: string, line: number, qualifiedName?: string, kind?: string) => void;
   onHeaderContextMenu: (ev: MouseEvent, uri: string) => void;
@@ -78,20 +99,25 @@ export class CodeCard {
   height: number;
   varCollapsed = false;
   commentsHidden = true;
+  showGvl = false;
   private isDirty = false;
 
   private readonly bodyEl: HTMLElement;
   private readonly lineEls = new Map<number, HTMLElement>();
   private readonly memberRowEls = new Map<string, HTMLElement>();
   private readonly flashTimers = new Map<HTMLElement, number>();
+  private readonly gvlCycleIndex = new Map<string, number>();
   private secondaryRefLines = new Set<number>();
+  private mergedGvlBadges: MergedGvlBadge[] = [];
   private readonly callbacks: CardCallbacks;
   private headerEl: HTMLElement | null = null;
   private kindPillEl: HTMLElement | null = null;
   private titleEl: HTMLElement | null = null;
   private actionsEl: HTMLElement | null = null;
   private badgesEl: HTMLElement | null = null;
+  private gvlBadgesEl: HTMLElement | null = null;
   private dirtyEl: HTMLElement | null = null;
+  private gvlBtn: HTMLButtonElement | null = null;
   private varCollapseBtn: HTMLButtonElement | null = null;
   private commentBtn: HTMLButtonElement | null = null;
   private cancelActiveDrag: (() => void) | null = null;
@@ -102,7 +128,13 @@ export class CodeCard {
     x: number,
     y: number,
     callbacks: CardCallbacks,
-    opts?: { width?: number; height?: number; varCollapsed?: boolean; commentsHidden?: boolean }
+    opts?: {
+      width?: number;
+      height?: number;
+      varCollapsed?: boolean;
+      commentsHidden?: boolean;
+      showGvl?: boolean;
+    }
   ) {
     this.outline = outline;
     this.uri = outline.uri;
@@ -113,6 +145,7 @@ export class CodeCard {
     this.height = opts?.height ?? (this.kindType === "file" ? 420 : 340);
     this.varCollapsed = opts?.varCollapsed ?? false;
     this.commentsHidden = opts?.commentsHidden ?? true;
+    this.showGvl = opts?.showGvl ?? false;
     this.callbacks = callbacks;
 
     this.el = document.createElement("div");
@@ -206,9 +239,13 @@ export class CodeCard {
         this.titleEl.textContent = next.displayText;
         this.titleEl.title = next.displayText;
       }
+      this.mergedGvlBadges =
+        next.CLASS_TYPE === "Symbol" ? collectMergedGvlBadges(next) : [];
+      this.syncGvlButton();
       this.syncVarCollapseButton();
       const { gitState, rawGitStatus } = this.applyGitDataset();
       this.renderBadgesRow(this.headerEl, gitState, rawGitStatus);
+      this.renderGvlBadgesRow();
       this.renderBody();
       this.syncHeaderButtons();
       this.syncCommentState();
@@ -216,6 +253,46 @@ export class CodeCard {
 
     this.bodyEl.scrollTop = scrollTop;
     this.bodyEl.scrollLeft = scrollLeft;
+  }
+
+  private syncGvlButton(): void {
+    if (!this.actionsEl) return;
+    const count = this.mergedGvlBadges.length;
+    if (this.kindType === "symbol" && count > 0) {
+      if (!this.gvlBtn) {
+        const gvlBtn = this.makeActionBtn("GVL", "", () => this.toggleShowGvl());
+        this.gvlBtn = gvlBtn;
+        this.actionsEl.insertBefore(gvlBtn, this.actionsEl.firstChild);
+      }
+      this.updateGvlButtonState();
+    } else if (this.gvlBtn) {
+      this.gvlBtn.remove();
+      this.gvlBtn = null;
+      this.showGvl = false;
+      this.el.classList.remove("is-gvl-open");
+    }
+  }
+
+  private updateGvlButtonState(): void {
+    if (!this.gvlBtn) return;
+    const count = this.mergedGvlBadges.length;
+    const isOpen = this.showGvl && count > 0;
+    this.gvlBtn.classList.toggle("is-active", isOpen);
+    this.gvlBtn.setAttribute("aria-pressed", String(isOpen));
+    this.gvlBtn.title = isOpen
+      ? `Hide GVL accesses (${count})`
+      : `Show GVL accesses (${count})`;
+  }
+
+  toggleShowGvl(): void {
+    if (this.mergedGvlBadges.length === 0) return;
+    this.showGvl = !this.showGvl;
+    if (this.gvlBadgesEl) {
+      this.gvlBadgesEl.hidden = !this.showGvl;
+    }
+    this.el.classList.toggle("is-gvl-open", this.showGvl);
+    this.updateGvlButtonState();
+    this.callbacks.onGeometryChange(this.uri);
   }
 
   private syncVarCollapseButton(): void {
@@ -227,7 +304,8 @@ export class CodeCard {
         this.toggleVarCollapse()
       );
       this.varCollapseBtn = varBtn;
-      this.actionsEl.insertBefore(varBtn, this.actionsEl.firstChild);
+      const anchor = this.gvlBtn ? this.gvlBtn.nextSibling : this.actionsEl.firstChild;
+      this.actionsEl.insertBefore(varBtn, anchor);
     } else if (!hasVarRanges && this.varCollapseBtn) {
       this.varCollapseBtn.remove();
       this.varCollapseBtn = null;
@@ -269,6 +347,7 @@ export class CodeCard {
     this.el.style.top = `${this.y}px`;
     this.el.style.width = `${this.width}px`;
     this.el.style.maxHeight = `${this.height}px`;
+    this.el.style.setProperty("--tc-card-max-h", `${this.height}px`);
   }
 
   getActualHeight(): number {
@@ -278,7 +357,8 @@ export class CodeCard {
   getBodyWorldBounds(): { top: number; bottom: number } {
     if (this.el.closest(".tc-viewport")?.getAttribute("data-lod") === "compact") {
       const h = this.getActualHeight();
-      return { top: this.y + 18, bottom: this.y + Math.max(26, h - 10) };
+      const pad = Math.min(12, Math.floor(h / 4));
+      return { top: this.y + pad, bottom: this.y + Math.max(pad + 16, h - pad) };
     }
     const worldEl = this.el.parentElement?.parentElement;
     if (!worldEl || this.bodyEl.offsetParent === null) {
@@ -367,7 +447,7 @@ export class CodeCard {
     }
   }
 
-  highlightLine(line1Based: number): void {
+  highlightLine(line1Based: number, opts?: { smooth?: boolean }): void {
     const targetVLine = Math.max(0, line1Based - 1);
     let row = this.lineEls.get(targetVLine);
     if (row && row.classList.contains("tc-var-collapsed-pill") && this.varCollapsed) {
@@ -375,7 +455,26 @@ export class CodeCard {
       row = this.lineEls.get(targetVLine);
     }
     if (!row) return;
-    row.scrollIntoView({ block: "center", inline: "nearest" });
+    if (this.bodyEl.scrollHeight > this.bodyEl.clientHeight + 1) {
+      const bodyRect = this.bodyEl.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const zoom = Math.max(0.05, this.callbacks.getZoom());
+      const relTop = (rowRect.top - bodyRect.top) / zoom;
+      const relBottom = (rowRect.bottom - bodyRect.top) / zoom;
+      const needsScroll = relTop < 12 || relBottom > this.bodyEl.clientHeight - 12;
+      if (needsScroll) {
+        const relCenter = (relTop + relBottom) / 2;
+        const maxScroll = Math.max(0, this.bodyEl.scrollHeight - this.bodyEl.clientHeight);
+        const targetTop = Math.max(
+          0,
+          Math.min(maxScroll, this.bodyEl.scrollTop + relCenter - this.bodyEl.clientHeight / 2)
+        );
+        this.bodyEl.scrollTo({
+          top: targetTop,
+          behavior: opts?.smooth ? "smooth" : "auto"
+        });
+      }
+    }
     const prevTimer = this.flashTimers.get(row);
     if (prevTimer !== undefined) {
       window.clearTimeout(prevTimer);
@@ -417,11 +516,19 @@ export class CodeCard {
       this.badgesEl = null;
     }
 
-    const nonGitAttrs =
+    const nonGitNonGvlAttrs =
       this.outline.CLASS_TYPE === "Symbol"
-        ? this.outline.attributes.filter((a) => !a.kind.startsWith("GIT: "))
+        ? this.outline.attributes.filter(
+            (a) =>
+              !a.kind.startsWith("GIT: ") &&
+              !a.kind.startsWith("GVL Read: ") &&
+              !a.kind.startsWith("GVL Write: ")
+          )
         : [];
-    if (this.outline.CLASS_TYPE !== "Symbol" || (gitState === null && nonGitAttrs.length === 0)) {
+    if (
+      this.outline.CLASS_TYPE !== "Symbol" ||
+      (gitState === null && nonGitNonGvlAttrs.length === 0)
+    ) {
       return;
     }
 
@@ -437,17 +544,11 @@ export class CodeCard {
       badges.appendChild(gitBadge);
     }
 
-    for (const attr of nonGitAttrs) {
+    for (const attr of nonGitNonGvlAttrs) {
       const b = document.createElement("span");
       b.className = "tc-badge";
       b.title = attr.kind;
-      if (attr.kind.startsWith("GVL Write: ")) {
-        b.textContent = `GVL W: ${attr.kind.slice("GVL Write: ".length)}`;
-      } else if (attr.kind.startsWith("GVL Read: ")) {
-        b.textContent = `GVL R: ${attr.kind.slice("GVL Read: ".length)}`;
-      } else {
-        b.textContent = attr.kind;
-      }
+      b.textContent = attr.kind;
 
       if (attr.definitionRange) {
         b.classList.add("is-clickable");
@@ -463,9 +564,88 @@ export class CodeCard {
     header.appendChild(badges);
   }
 
+  private renderGvlBadgesRow(): void {
+    if (this.gvlBadgesEl) {
+      this.gvlBadgesEl.remove();
+      this.gvlBadgesEl = null;
+    }
+
+    const hasGvl = this.kindType === "symbol" && this.mergedGvlBadges.length > 0;
+    const isOpen = this.showGvl && hasGvl;
+    this.el.classList.toggle("is-gvl-open", isOpen);
+    if (!hasGvl) {
+      return;
+    }
+
+    const container = document.createElement("div");
+    container.className = "tc-gvl-badges tc-scrollable";
+    container.hidden = !this.showGvl;
+    container.addEventListener("mousedown", (e) => e.stopPropagation());
+
+    for (const badge of this.mergedGvlBadges) {
+      const accessTag =
+        badge.hasRead && badge.hasWrite ? "R/W" : badge.hasWrite ? "W" : "R";
+      const accessWord =
+        badge.hasRead && badge.hasWrite
+          ? "Read/Write"
+          : badge.hasWrite
+            ? "Write"
+            : "Read";
+      const b = document.createElement("span");
+      b.className = badge.hasDefinition ? "tc-badge is-clickable" : "tc-badge";
+      b.dataset.badgeKind = "gvl";
+      b.textContent = `GVL ${accessTag}: ${badge.qualifiedVar}`;
+      if (badge.usageLines.length > 0) {
+        const linesText = badge.usageLines.map((ln) => `L${ln + 1}`).join(", ");
+        b.title = `GVL ${accessWord}: ${badge.qualifiedVar} (${linesText})`;
+      } else {
+        b.title = `GVL ${accessWord}: ${badge.qualifiedVar}`;
+      }
+
+      if (badge.hasDefinition) {
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          let usageLine: number | undefined;
+          if (badge.usageLines.length > 0) {
+            const idx = (this.gvlCycleIndex.get(badge.key) ?? 0) % badge.usageLines.length;
+            usageLine = badge.usageLines[idx];
+            this.gvlCycleIndex.set(badge.key, (idx + 1) % badge.usageLines.length);
+          }
+          if (this.callbacks.onOpenGvlAccess) {
+            this.callbacks.onOpenGvlAccess({
+              sourceUri: this.uri,
+              targetUri: badge.uri,
+              qualifiedVar: badge.qualifiedVar,
+              usageLine,
+              definitionLine: badge.definitionLine,
+              isWrite: badge.hasWrite
+            });
+          } else {
+            this.callbacks.onOpenMember(badge.uri);
+          }
+        });
+      }
+      container.appendChild(b);
+    }
+
+    this.gvlBadgesEl = container;
+    if (this.bodyEl.parentElement === this.el) {
+      this.el.insertBefore(container, this.bodyEl);
+    } else {
+      this.el.appendChild(container);
+    }
+  }
+
   private render(): void {
     this.el.innerHTML = "";
     this.badgesEl = null;
+    this.gvlBadgesEl = null;
+    this.gvlBtn = null;
+    this.mergedGvlBadges =
+      this.outline.CLASS_TYPE === "Symbol" ? collectMergedGvlBadges(this.outline) : [];
+    if (this.mergedGvlBadges.length === 0) {
+      this.showGvl = false;
+    }
 
     const kind = this.outline.CLASS_TYPE === "File" ? "File" : this.outline.kind;
     const meta = getKindMeta(kind);
@@ -513,6 +693,12 @@ export class CodeCard {
 
     if (this.kindType === "symbol") {
       const sym = this.outline as OutlineSymbolDto;
+      if (this.mergedGvlBadges.length > 0) {
+        const gvlBtn = this.makeActionBtn("GVL", "", () => this.toggleShowGvl());
+        this.gvlBtn = gvlBtn;
+        actions.appendChild(gvlBtn);
+        this.updateGvlButtonState();
+      }
       if (sym.varRanges.length > 0) {
         const varBtn = this.makeActionBtn("VAR", "Collapse/Expand VAR sections", () =>
           this.toggleVarCollapse()
@@ -559,11 +745,12 @@ export class CodeCard {
     titleRow.appendChild(actions);
     header.appendChild(titleRow);
 
-    // Badges row (Git, GVL Read/Write, EXTENDS, IMPLEMENTS)
+    // Badges row (Git, EXTENDS, IMPLEMENTS, pragmas)
     this.renderBadgesRow(header, gitState, rawGitStatus);
 
     this.el.appendChild(header);
     this.el.appendChild(this.bodyEl);
+    this.renderGvlBadgesRow();
 
     const resizeHandle = document.createElement("div");
     resizeHandle.className = "tc-resize-handle";
@@ -755,6 +942,7 @@ export class CodeCard {
     if (this.varCollapseBtn) {
       this.varCollapseBtn.classList.toggle("is-active", this.varCollapsed);
     }
+    this.updateGvlButtonState();
   }
 
   private syncCommentState(): void {
@@ -978,6 +1166,66 @@ export class CodeCard {
       window.addEventListener("blur", onUp);
     });
   }
+}
+
+function collectMergedGvlBadges(outline: OutlineSymbolDto): MergedGvlBadge[] {
+  const byKey = new Map<string, MergedGvlBadge>();
+  const ordered: MergedGvlBadge[] = [];
+
+  for (const attr of outline.attributes ?? []) {
+    const isWrite = attr.kind.startsWith("GVL Write: ");
+    const isRead = !isWrite && attr.kind.startsWith("GVL Read: ");
+    if (!isRead && !isWrite) continue;
+
+    const qualifiedVar = attr.kind.slice(isWrite ? "GVL Write: ".length : "GVL Read: ".length).trim();
+    if (!qualifiedVar) continue;
+
+    const key = `${attr.uri.toLowerCase()}|${qualifiedVar.toLowerCase()}`;
+    let entry = byKey.get(key);
+    if (!entry) {
+      entry = {
+        key,
+        uri: attr.uri,
+        qualifiedVar,
+        hasRead: false,
+        hasWrite: false,
+        usageLines: [],
+        definitionLine: undefined,
+        hasDefinition: false
+      };
+      byKey.set(key, entry);
+      ordered.push(entry);
+    }
+
+    if (isWrite) entry.hasWrite = true;
+    else entry.hasRead = true;
+
+    if (attr.usageLines && attr.usageLines.length > 0) {
+      for (const ln of attr.usageLines) {
+        if (Number.isInteger(ln) && ln >= 0) {
+          entry.usageLines.push(ln);
+        }
+      }
+    }
+
+    if (attr.definitionRange) {
+      entry.hasDefinition = true;
+      const line = attr.definitionRange[0]?.line;
+      const col = attr.definitionRange[0]?.character ?? 0;
+      if (typeof line === "number" && Number.isInteger(line) && line >= 0) {
+        if (entry.definitionLine === undefined || (entry.definitionLine === 0 && (line > 0 || col > 0))) {
+          entry.definitionLine = line;
+        }
+      }
+    }
+  }
+
+  for (const entry of ordered) {
+    entry.usageLines.sort((a, b) => a - b);
+    entry.usageLines = entry.usageLines.filter((ln, i, arr) => i === 0 || ln !== arr[i - 1]);
+  }
+
+  return ordered;
 }
 
 function detectVarSectionLabel(
