@@ -554,6 +554,13 @@ export function handleMockRpc(method: string, params: Record<string, unknown>): 
       }
       return matches;
     }
+    case "workspace/getSummary":
+      return handleMockRpc("workspace/load", { path: "mock" });
+    case "workspace/reload": {
+      const summary = handleMockRpc("workspace/load", { path: "mock" }) as LoadWorkspaceResultDto;
+      const gitStatuses = handleMockRpc("git/refresh", {}) as Record<string, string>;
+      return { summary, objectsUpdated: null, gitStatuses };
+    }
     case "git/refresh":
       return { [URI.MAIN]: "Modified" };
     default:

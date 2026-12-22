@@ -5,6 +5,7 @@
     <DisplayName>TwinCAT Source Code Visualizer</DisplayName>
     <Description xml:space="preserve">Interactive spatial diagram visualizer for TwinCAT 3 PLC Structured Text (POU, Method, Property, DUT, GVL, Interface) inside Visual Studio 2022 and TwinCAT XAE.</Description>
     <License>LICENSE</License>
+    <Icon>Resources\Icon.png</Icon>
     <Tags>TwinCAT;PLC;Structured Text;Visualizer;Diagram;Beckhoff</Tags>
   </Metadata>
   <Installation>

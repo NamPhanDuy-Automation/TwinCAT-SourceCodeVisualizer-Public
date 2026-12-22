@@ -858,6 +858,35 @@ fn gate6_overview_skips_multiline_block_comments_and_inline_comments() {
             "]]></Declaration></POU></TcPlcObject>",
         ),
     );
+    write_file(
+        &tmp.dir.join("E_PMLState.TcDUT"),
+        r#"<TcPlcObject><DUT Name="E_PMLState"><Declaration><![CDATA[TYPE E_PMLState :
+(
+    UNDEFINED := 0,
+    IDLE := 1
+);
+END_TYPE]]></Declaration></DUT></TcPlcObject>"#,
+    );
+    write_file(
+        &tmp.dir.join("ST_Data.TcDUT"),
+        r#"<TcPlcObject><DUT Name="ST_Data"><Declaration><![CDATA[TYPE ST_Data :
+STRUCT
+    nVal : INT;
+END_STRUCT
+END_TYPE]]></Declaration></DUT></TcPlcObject>"#,
+    );
+    write_file(
+        &tmp.dir.join("U_Payload.TcDUT"),
+        r#"<TcPlcObject><DUT Name="U_Payload"><Declaration><![CDATA[TYPE U_Payload :
+UNION
+    nRaw : UDINT;
+END_UNION
+END_TYPE]]></Declaration></DUT></TcPlcObject>"#,
+    );
+    write_file(
+        &tmp.dir.join("T_Speed.TcDUT"),
+        r#"<TcPlcObject><DUT Name="T_Speed"><Declaration><![CDATA[TYPE T_Speed : LREAL; END_TYPE]]></Declaration></DUT></TcPlcObject>"#,
+    );
 
     let mut ws = Workspace::new();
     ws.load_path(&tmp.dir);
@@ -875,6 +904,26 @@ fn gate6_overview_skips_multiline_block_comments_and_inline_comments() {
     );
     assert!(
         labels.contains(&"[PRG] PROGRAM MAIN"),
+        "unexpected overview labels: {:?}",
+        labels
+    );
+    assert!(
+        labels.contains(&"[ENUM] TYPE E_PMLState"),
+        "unexpected overview labels: {:?}",
+        labels
+    );
+    assert!(
+        labels.contains(&"[DUT] TYPE ST_Data"),
+        "unexpected overview labels: {:?}",
+        labels
+    );
+    assert!(
+        labels.contains(&"[UNION] TYPE U_Payload"),
+        "unexpected overview labels: {:?}",
+        labels
+    );
+    assert!(
+        labels.contains(&"[TYPE] TYPE T_Speed : LREAL; END_TYPE"),
         "unexpected overview labels: {:?}",
         labels
     );
@@ -942,4 +991,65 @@ fn gate6_links_and_auto_expand_return_deduped_sorted_occurrences_with_roles() {
         .find(|e| e.target_uri.eq_ignore_ascii_case(&enum_uri))
         .expect("edge FB_Machine -> E_PMLUnitMode");
     assert_eq!(edge.occurrences, *occs);
+}
+
+#[test]
+fn live_sync_workspace_reload_and_get_summary_track_new_and_deleted_pous() {
+    let tmp = TempDirGuard::new("ReloadSummary");
+    let pou_dir = tmp.dir.join("POUs");
+    fs::create_dir_all(&pou_dir).unwrap();
+    let plcproj = tmp.dir.join("LivePlc.plcproj");
+    write_file(
+        &plcproj,
+        r#"<Project><ItemGroup><Compile Include="POUs\MAIN.TcPOU" /></ItemGroup></Project>"#,
+    );
+    write_file(
+        &pou_dir.join("MAIN.TcPOU"),
+        r#"<TcPlcObject><POU Name="MAIN"><Declaration><![CDATA[PROGRAM MAIN]]></Declaration><Implementation><ST><![CDATA[]]></ST></Implementation></POU></TcPlcObject>"#,
+    );
+
+    let rpc = RpcDispatcher::new(None);
+    let load_res = rpc
+        .dispatch_method("workspace/load", json!({ "path": plcproj.to_string_lossy() }))
+        .expect("workspace/load");
+    assert_eq!(load_res["rootCount"], 1);
+
+    // Add a new POU on disk without calling workspace/load again
+    let added = pou_dir.join("FB_Added.TcPOU");
+    write_file(
+        &added,
+        r#"<TcPlcObject><POU Name="FB_Added"><Declaration><![CDATA[FUNCTION_BLOCK FB_Added]]></Declaration><Implementation><ST><![CDATA[]]></ST></Implementation></POU></TcPlcObject>"#,
+    );
+
+    let reload_add = rpc
+        .dispatch_method("workspace/reload", json!({}))
+        .expect("workspace/reload add");
+    assert_eq!(reload_add["summary"]["rootCount"], 2);
+    assert!(reload_add["objectsUpdated"]["changedUris"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u.as_str().unwrap_or("").ends_with("FB_Added.TcPOU")));
+
+    let summary_after_add = rpc
+        .dispatch_method("workspace/getSummary", json!({}))
+        .expect("workspace/getSummary");
+    assert_eq!(summary_after_add["rootCount"], 2);
+    assert!(summary_after_add["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|o| o["qualifiedName"] == "FB_Added"));
+
+    // Delete the added POU and verify removedUris
+    fs::remove_file(&added).unwrap();
+    let reload_del = rpc
+        .dispatch_method("workspace/reload", json!({}))
+        .expect("workspace/reload delete");
+    assert_eq!(reload_del["summary"]["rootCount"], 1);
+    assert!(reload_del["objectsUpdated"]["removedUris"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u.as_str().unwrap_or("").ends_with("FB_Added.TcPOU")));
 }

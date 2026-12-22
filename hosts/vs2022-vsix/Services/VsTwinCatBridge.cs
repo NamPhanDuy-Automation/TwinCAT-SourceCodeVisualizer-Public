@@ -63,6 +63,11 @@ namespace TwinCAT.CodeVisualizer.Vsix.Services
         private IReadOnlyList<string> _lastActiveMemberHints = Array.Empty<string>();
         private bool _disposed;
 
+        /// <summary>
+        /// Raised when IDE document frame focus changes so dirty state can be rescanned immediately.
+        /// </summary>
+        public event Action? DocumentFrameChanged;
+
         public VsTwinCatBridge(IServiceProvider serviceProvider)
         {
             _serviceProvider = serviceProvider;
@@ -139,6 +144,7 @@ namespace TwinCAT.CodeVisualizer.Vsix.Services
             {
                 // Ignore transient COM errors
             }
+            DocumentFrameChanged?.Invoke();
         }
 
         public int OnSelectionChanged(
@@ -171,6 +177,7 @@ namespace TwinCAT.CodeVisualizer.Vsix.Services
             {
                 // Ignore transient COM errors
             }
+            DocumentFrameChanged?.Invoke();
             return VSConstants.S_OK;
         }
 
@@ -811,6 +818,7 @@ namespace TwinCAT.CodeVisualizer.Vsix.Services
 
             var dirtyTwinCatCookies = new List<uint>();
 
+            var captionDirtyFiles = RdtDocumentTracker.CollectDirtyFrameFiles(_serviceProvider);
             try
             {
                 if (ErrorHandler.Succeeded(rdt.GetRunningDocumentsEnum(out IEnumRunningDocuments enumDocs)) && enumDocs != null)
@@ -835,10 +843,9 @@ namespace TwinCAT.CodeVisualizer.Vsix.Services
                                 if (!IsSupportedTwinCatFile(resolved))
                                     continue;
 
-                                if (punkDocData != IntPtr.Zero &&
-                                    Marshal.GetObjectForIUnknown(punkDocData) is IVsPersistDocData persist &&
-                                    ErrorHandler.Succeeded(persist.IsDocDataDirty(out int pfDirty)) &&
-                                    pfDirty != 0)
+                                string normResolved = RdtDocumentTracker.NormalizePath(resolved!);
+                                if (RdtDocumentTracker.IsDocDataDirty(punkDocData) ||
+                                    captionDirtyFiles.Contains(normResolved))
                                 {
                                     dirtyTwinCatCookies.Add(cookies[0]);
                                 }
@@ -1860,6 +1867,7 @@ namespace TwinCAT.CodeVisualizer.Vsix.Services
             if (_disposed)
                 return;
             _disposed = true;
+            DocumentFrameChanged = null;
 
             var windowEvents = _windowEvents;
             _windowEvents = null;

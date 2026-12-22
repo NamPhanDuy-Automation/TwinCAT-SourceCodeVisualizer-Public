@@ -19,6 +19,8 @@ body.theme-dark {
   --tc-bg-hover: #333337;
   --tc-dot-color: rgba(255, 255, 255, 0.08);
   --tc-line-hover: rgba(255, 255, 255, 0.04);
+  --tc-bg-line-hover: #272727;
+  --tc-bg-line-flash: #17354A;
 
   /* Borders & Dividers */
   --tc-border: #3E3E42;
@@ -158,6 +160,15 @@ textarea {
 .tc-btn:focus-visible {
   outline: 1px solid var(--tc-accent);
   outline-offset: -1px;
+}
+
+.tc-btn:disabled,
+.tc-btn:disabled:hover {
+  opacity: 0.42;
+  color: var(--tc-text-muted);
+  background: transparent;
+  border-color: transparent;
+  cursor: not-allowed;
 }
 
 .tc-btn.is-active {
@@ -769,12 +780,12 @@ body.tc-edge-dragging-y * {
 
 .tc-dirty-indicator {
   flex-shrink: 0;
+  margin-left: 3px;
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
   line-height: 16px;
-  color: var(--tc-text-secondary);
-  margin-left: -4px;
+  color: var(--tc-accent-hover);
 }
 
 .tc-dirty-indicator[hidden] {
@@ -782,7 +793,7 @@ body.tc-edge-dragging-y * {
 }
 
 .tc-card.is-selected .tc-dirty-indicator {
-  color: var(--tc-text-primary);
+  color: var(--tc-accent-hover);
 }
 
 .tc-header-actions {
@@ -902,7 +913,13 @@ body.tc-edge-dragging-y * {
   background: var(--tc-scrollbar-hover);
 }
 
+.tc-card-body-inner {
+  min-width: 100%;
+  width: max-content;
+}
+
 .tc-code-body {
+  width: 100%;
   padding: 2px 0;
   background: var(--tc-bg-canvas);
   font-variant-ligatures: none;
@@ -918,16 +935,36 @@ body.tc-edge-dragging-y * {
 .tc-code-line {
   position: relative;
   display: flex;
-  padding: 0 14px 0 0;
+  align-items: stretch;
+  padding: 0;
   line-height: 18px;
   white-space: pre;
 }
 
+.tc-line-ref-gutter {
+  --tc-gutter-base: var(--tc-bg-canvas);
+  position: sticky;
+  right: 0;
+  flex: 0 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--tc-gutter-base);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 2;
+}
+
+.tc-code-line:hover .tc-line-ref-gutter {
+  --tc-gutter-base: var(--tc-bg-line-hover);
+}
+
+.tc-code-line.is-flash .tc-line-ref-gutter {
+  animation: tc-flash-gutter 1.2s ease-out;
+}
+
 .tc-line-ref-dot {
-  position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -949,6 +986,11 @@ body.tc-edge-dragging-y * {
   100% { background: transparent; }
 }
 
+@keyframes tc-flash-gutter {
+  0% { background-color: var(--tc-bg-line-flash); }
+  100% { background-color: var(--tc-gutter-base); }
+}
+
 .tc-line-no {
   width: 34px;
   flex-shrink: 0;
@@ -964,7 +1006,8 @@ body.tc-edge-dragging-y * {
 }
 
 .tc-line-code {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
+  padding-right: 10px;
   user-select: text;
   font-weight: 400;
   tab-size: 4;

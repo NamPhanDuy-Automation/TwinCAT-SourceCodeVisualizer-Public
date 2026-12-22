@@ -19,7 +19,7 @@ struct TempProject {
 }
 
 impl TempProject {
-    fn new() -> Self {
+    fn new_empty() -> Self {
         let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
             "TcVisRustTest_{}_{}",
@@ -27,8 +27,13 @@ impl TempProject {
             id
         ));
         fs::create_dir_all(&dir).unwrap();
-        seed_sample_project(&dir);
         Self { dir }
+    }
+
+    fn new() -> Self {
+        let proj = Self::new_empty();
+        seed_sample_project(&proj.dir);
+        proj
     }
 
     fn plcproj(&self) -> PathBuf {
@@ -533,6 +538,105 @@ fn computes_links_only_between_open_windows_in_all_three_directions() {
     let both_links = ws.compute_links_between_open_windows(&open_uris, Some(&gvl_uri), "both");
     assert_eq!(both_links.len(), 1);
     assert_eq!(both_links[0].direction, "incoming");
+}
+
+#[test]
+fn links_parent_pou_to_open_child_members() {
+    let proj = TempProject::new();
+    let mut ws = Workspace::new();
+    ws.load_path(&proj.plcproj());
+
+    let fb_uri = ws.get_by_name("FB_Axis").unwrap().uri.clone();
+    let move_uri = ws.get_by_name("FB_Axis.MoveAbs").unwrap().uri.clone();
+    let open_uris = vec![fb_uri.clone(), move_uri.clone()];
+
+    let both_links = ws.compute_links_between_open_windows(&open_uris, None, "both");
+    assert!(
+        both_links
+            .iter()
+            .any(|l| l.source_uri == fb_uri && l.target_uri == move_uri && l.anchor_range.is_none()),
+        "expected FB_Axis -> FB_Axis.MoveAbs ownership link, got {:?}",
+        both_links
+    );
+
+    let out_links = ws.compute_links_between_open_windows(&open_uris, Some(&fb_uri), "outgoing");
+    assert_eq!(out_links.len(), 1);
+    assert_eq!(out_links[0].direction, "outgoing");
+    assert_eq!(out_links[0].source_uri, fb_uri);
+    assert_eq!(out_links[0].target_uri, move_uri);
+
+    let in_links = ws.compute_links_between_open_windows(&open_uris, Some(&move_uri), "incoming");
+    assert_eq!(in_links.len(), 1);
+    assert_eq!(in_links[0].direction, "incoming");
+    assert_eq!(in_links[0].source_uri, fb_uri);
+    assert_eq!(in_links[0].target_uri, move_uri);
+}
+
+#[test]
+fn links_property_and_indirect_get_set_accessors() {
+    let proj = TempProject::new_empty();
+    let base = &proj.dir;
+    fs::create_dir_all(base.join("POUs")).unwrap();
+    fs::write(
+        base.join("PropPlc.plcproj"),
+        r#"<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Compile Include="POUs\FB_PropOwner.TcPOU" />
+  </ItemGroup>
+</Project>"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("POUs").join("FB_PropOwner.TcPOU"),
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_PropOwner" Id="{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_PropOwner
+VAR
+    _fSpeed : LREAL;
+END_VAR]]></Declaration>
+    <Implementation><ST><![CDATA[]]></ST></Implementation>
+    <Property Name="Speed" Id="{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2}">
+      <Declaration><![CDATA[PROPERTY Speed : LREAL]]></Declaration>
+      <Get Name="Get" Id="{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation><ST><![CDATA[Speed := _fSpeed;]]></ST></Implementation>
+      </Get>
+      <Set Name="Set" Id="{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4}">
+        <Declaration><![CDATA[]]></Declaration>
+        <Implementation><ST><![CDATA[_fSpeed := Speed;]]></ST></Implementation>
+      </Set>
+    </Property>
+  </POU>
+</TcPlcObject>"#,
+    )
+    .unwrap();
+
+    let mut ws = Workspace::new();
+    ws.load_path(&base.join("PropPlc.plcproj"));
+
+    let fb_uri = ws.get_by_name("FB_PropOwner").unwrap().uri.clone();
+    let prop_uri = ws.get_by_name("FB_PropOwner.Speed").unwrap().uri.clone();
+    let get_uri = ws.get_by_name("FB_PropOwner.Speed.Get").unwrap().uri.clone();
+    let set_uri = ws.get_by_name("FB_PropOwner.Speed.Set").unwrap().uri.clone();
+
+    // All open: FB -> Property, Property -> Get, Property -> Set (no redundant FB -> Get/Set).
+    let all_open = vec![fb_uri.clone(), prop_uri.clone(), get_uri.clone(), set_uri.clone()];
+    let all_links = ws.compute_links_between_open_windows(&all_open, None, "both");
+    assert!(all_links.iter().any(|l| l.source_uri == fb_uri && l.target_uri == prop_uri && l.anchor_range.is_none()));
+    assert!(all_links.iter().any(|l| l.source_uri == prop_uri && l.target_uri == get_uri && l.anchor_range.is_none()));
+    assert!(all_links.iter().any(|l| l.source_uri == prop_uri && l.target_uri == set_uri && l.anchor_range.is_none()));
+    assert!(!all_links.iter().any(|l| l.source_uri == fb_uri && l.target_uri == get_uri));
+    assert!(!all_links.iter().any(|l| l.source_uri == fb_uri && l.target_uri == set_uri));
+
+    // Intermediate Property closed: indirect FB -> Speed.Get link emitted with label "Speed.Get".
+    let closed_prop = vec![fb_uri.clone(), get_uri.clone()];
+    let indirect = ws.compute_links_between_open_windows(&closed_prop, None, "both");
+    assert_eq!(indirect.len(), 1, "expected 1 indirect link, got {:?}", indirect);
+    assert_eq!(indirect[0].source_uri, fb_uri);
+    assert_eq!(indirect[0].target_uri, get_uri);
+    assert_eq!(indirect[0].label, "Speed.Get");
+    assert!(indirect[0].anchor_range.is_none());
 }
 
 #[test]

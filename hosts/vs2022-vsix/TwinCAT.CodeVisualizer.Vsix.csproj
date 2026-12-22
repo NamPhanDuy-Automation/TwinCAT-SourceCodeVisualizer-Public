@@ -65,6 +65,7 @@
     <None Include="source.extension.vsixmanifest">
       <SubType>Designer</SubType>
     </None>
+    <None Include="Resources\CommandIcon.png" />
   </ItemGroup>
   <ItemGroup>
     <VSCTCompile Include="VisualizerCommandTable.vsct">
@@ -108,6 +109,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
+    <Content Include="Resources\Icon.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
   </ItemGroup>
   <ItemGroup>
     <Reference Include="PresentationCore" />
@@ -136,5 +141,7 @@
            Text="Missing bundled Web UI assets in 'web-ui\dist\'. Run '.\scripts\build.ps1' from the repository root first." />
     <Error Condition="!Exists('..\..\THIRD_PARTY_NOTICES.txt')"
            Text="Missing 'THIRD_PARTY_NOTICES.txt' at repository root." />
+    <Error Condition="!Exists('Resources\Icon.png') Or !Exists('Resources\CommandIcon.png')"
+           Text="Missing extension icon asset(s) in 'hosts\vs2022-vsix\Resources\'." />
   </Target>
 </Project>

@@ -57,7 +57,7 @@ export class CanvasControls {
     });
     addSep();
 
-    addBtn(this.el, "Auto Layout", "Arrange cards with Port-Aware Sugiyama layout", () => {
+    addBtn(this.el, "Auto Layout", "Auto-arrange cards on canvas", () => {
       this.hideMenu();
       this.cb.onAutoLayout();
     });

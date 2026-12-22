@@ -65,6 +65,7 @@ export interface OvgRoutingOptions {
   scrollingUris?: ReadonlySet<string>;
   cachedGeometries?: ReadonlyMap<string, RoutedEdgeGeometry>;
   viewportWorldBottom?: number;
+  groupRefsEnabled?: boolean;
 }
 
 export function getCardPortClampBounds(box: EdgeCardBox): CardPortBounds {
@@ -181,6 +182,7 @@ export function computeOvgEdgeGeometries(
   const scrollingUris = options.scrollingUris ?? new Set<string>();
   const cachedGeometries = options.cachedGeometries;
   const viewportWorldBottom = options.viewportWorldBottom;
+  const groupRefsEnabled = Boolean(options.groupRefsEnabled);
 
   // Hybrid Drag/Resize Mode: reuse cached full OVG paths for unaffected edges, fast preview ONLY for attached edges
   if (interactingUris.size > 0) {
@@ -195,6 +197,7 @@ export function computeOvgEdgeGeometries(
       if (!src || !dst || src === dst) continue;
 
       const isHighlighted = isEdgeFocused(edge, focusedUris) || edge.id === draggedEdgeId;
+      const effectiveLabel = getEffectiveEdgeLabel(edge, groupRefsEnabled);
       const touchesInteracting = interactingUris.has(srcLower) || interactingUris.has(dstLower);
       let geom: RoutedEdgeGeometry;
       if (!touchesInteracting && cachedGeometries?.has(edge.id)) {
@@ -204,7 +207,7 @@ export function computeOvgEdgeGeometries(
         const labelPos = geom.points
           ? computePolylineLabelPosition(
               geom.points,
-              edge.label,
+              effectiveLabel,
               isHighlighted ? placedFocusedLabels : [],
               allBoxes,
               viewportWorldBottom
@@ -212,7 +215,7 @@ export function computeOvgEdgeGeometries(
           : geom.bezier
             ? computeBezierLabelPosition(
                 geom.bezier,
-                edge.label,
+                effectiveLabel,
                 isHighlighted ? placedFocusedLabels : [],
                 allBoxes,
                 viewportWorldBottom
@@ -220,8 +223,8 @@ export function computeOvgEdgeGeometries(
             : { x: geom.midX, y: geom.midY };
         geom = { ...geom, midX: labelPos.x, midY: labelPos.y };
       }
-      if (isHighlighted && edge.label) {
-        const w = estimateLabelWidth(edge.label);
+      if (isHighlighted && effectiveLabel) {
+        const w = estimateLabelWidth(effectiveLabel);
         placedFocusedLabels.push({ x: geom.midX - w / 2, y: geom.midY - LABEL_H / 2, w, h: LABEL_H });
       }
       results.set(edge.id, geom);
@@ -239,7 +242,8 @@ export function computeOvgEdgeGeometries(
       cachedGeometries,
       focusedUris,
       draggedEdgeId,
-      viewportWorldBottom
+      viewportWorldBottom,
+      groupRefsEnabled
     );
   }
 
@@ -249,7 +253,8 @@ export function computeOvgEdgeGeometries(
       cardBoxes,
       focusedUris,
       draggedEdgeId,
-      viewportWorldBottom
+      viewportWorldBottom,
+      groupRefsEnabled
     );
   }
 
@@ -529,15 +534,16 @@ export function computeOvgEdgeGeometries(
     }
 
     const isHighlighted = isFocused || edge.id === draggedEdgeId;
+    const effectiveLabel = getEffectiveEdgeLabel(edge, groupRefsEnabled);
     const labelPos = computePolylineLabelPosition(
       pts,
-      edge.label,
+      effectiveLabel,
       isHighlighted ? placedFocusedLabels : [],
       allBoxes,
       viewportWorldBottom
     );
-    if (isHighlighted && edge.label) {
-      const w = estimateLabelWidth(edge.label);
+    if (isHighlighted && effectiveLabel) {
+      const w = estimateLabelWidth(effectiveLabel);
       placedFocusedLabels.push({ x: labelPos.x - w / 2, y: labelPos.y - LABEL_H / 2, w, h: LABEL_H });
     }
 
@@ -567,7 +573,8 @@ function computeElasticScrollGeometries(
   cachedGeometries: ReadonlyMap<string, RoutedEdgeGeometry>,
   focusedUris: ReadonlySet<string>,
   draggedEdgeId?: string,
-  viewportWorldBottom?: number
+  viewportWorldBottom?: number,
+  groupRefsEnabled = false
 ): Map<string, RoutedEdgeGeometry> {
   const results = new Map<string, RoutedEdgeGeometry>();
   const allBoxes = Array.from(cardBoxes.values());
@@ -659,15 +666,16 @@ function computeElasticScrollGeometries(
       const np3 = { x: p3.x, y: newDstY };
       const nextBezier: [Pt, Pt, Pt, Pt] = [np0, np1, np2, np3];
       const isHighlighted = isEdgeFocused(edge, focusedUris) || edge.id === draggedEdgeId;
+      const effectiveLabel = getEffectiveEdgeLabel(edge, groupRefsEnabled);
       const labelPos = computeBezierLabelPosition(
         nextBezier,
-        edge.label,
+        effectiveLabel,
         isHighlighted ? placedFocusedLabels : [],
         allBoxes,
         viewportWorldBottom
       );
-      if (isHighlighted && edge.label) {
-        const w = estimateLabelWidth(edge.label);
+      if (isHighlighted && effectiveLabel) {
+        const w = estimateLabelWidth(effectiveLabel);
         placedFocusedLabels.push({ x: labelPos.x - w / 2, y: labelPos.y - LABEL_H / 2, w, h: LABEL_H });
       }
       results.set(edge.id, {
@@ -707,15 +715,16 @@ function computeElasticScrollGeometries(
         : cached.draggableSegment;
 
     const isHighlighted = isEdgeFocused(edge, focusedUris) || edge.id === draggedEdgeId;
+    const effectiveLabel = getEffectiveEdgeLabel(edge, groupRefsEnabled);
     const labelPos = computePolylineLabelPosition(
       nextPts,
-      edge.label,
+      effectiveLabel,
       isHighlighted ? placedFocusedLabels : [],
       allBoxes,
       viewportWorldBottom
     );
-    if (isHighlighted && edge.label) {
-      const w = estimateLabelWidth(edge.label);
+    if (isHighlighted && effectiveLabel) {
+      const w = estimateLabelWidth(effectiveLabel);
       placedFocusedLabels.push({ x: labelPos.x - w / 2, y: labelPos.y - LABEL_H / 2, w, h: LABEL_H });
     }
 
@@ -831,7 +840,8 @@ function computeBezierGeometriesWithPortSpread(
   cardBoxes: ReadonlyMap<string, EdgeCardBox>,
   focusedUris: ReadonlySet<string>,
   draggedEdgeId?: string,
-  viewportWorldBottom?: number
+  viewportWorldBottom?: number,
+  groupRefsEnabled = false
 ): Map<string, RoutedEdgeGeometry> {
   const results = new Map<string, RoutedEdgeGeometry>();
   const allBoxes = Array.from(cardBoxes.values());
@@ -874,15 +884,16 @@ function computeBezierGeometriesWithPortSpread(
     const dx = it.dstSide === "right" ? it.dst.x + it.dst.width : it.dst.x;
     const { d, bezier } = buildHorizontalBezier(sx, sy, dx, dy, it.srcSide, it.dstSide);
     const isHighlighted = isEdgeFocused(it.edge, focusedUris) || it.edge.id === draggedEdgeId;
+    const effectiveLabel = getEffectiveEdgeLabel(it.edge, groupRefsEnabled);
     const labelPos = computeBezierLabelPosition(
       bezier,
-      it.edge.label,
+      effectiveLabel,
       isHighlighted ? placedFocusedLabels : [],
       allBoxes,
       viewportWorldBottom
     );
-    if (isHighlighted && it.edge.label) {
-      const w = estimateLabelWidth(it.edge.label);
+    if (isHighlighted && effectiveLabel) {
+      const w = estimateLabelWidth(effectiveLabel);
       placedFocusedLabels.push({ x: labelPos.x - w / 2, y: labelPos.y - LABEL_H / 2, w, h: LABEL_H });
     }
     results.set(it.edge.id, {
@@ -1623,11 +1634,26 @@ export function buildRoundedOrthogonalPathWithGaps(
 }
 
 const LABEL_H = 18;
-const LABEL_ARC_OFFSETS = [0, 24, -24, 48, -48, 72, -72, 96, -96];
+const CORNER_PAD = 4;
+const LABEL_ARC_OFFSETS = [24, -24, 48, -48, 72, -72, 96, -96];
 const LABEL_Y_NUDGES = [22, -22, 44, -44];
 
+function getEffectiveEdgeLabel(
+  edge: CanvasEdgeModel,
+  groupRefsEnabled: boolean
+): string | undefined {
+  if (!edge.label) return undefined;
+  const shortLabel = edge.label.length > 28 ? edge.label.slice(0, 27) + "…" : edge.label;
+  const isInheritance = edge.edgeKind === "extends" || edge.edgeKind === "implements";
+  const occCount = edge.occurrences?.length ?? 0;
+  if (groupRefsEnabled && !isInheritance && occCount > 1) {
+    return `${shortLabel} (+${occCount - 1})`;
+  }
+  return shortLabel;
+}
+
 function estimateLabelWidth(label: string | undefined): number {
-  return Math.max(36, Math.min(28, (label ?? "").length) * 6.5 + 14);
+  return Math.max(36, (label ?? "").length * 6.5 + 14);
 }
 
 function scoreLabelCandidate(
@@ -1636,7 +1662,8 @@ function scoreLabelCandidate(
   w: number,
   placedLabels: ReadonlyArray<LabelBox>,
   boxes: readonly EdgeCardBox[],
-  viewportWorldBottom?: number
+  viewportWorldBottom?: number,
+  corners: readonly Pt[] = []
 ): { clear: boolean; penalty: number } {
   const left = cx - w / 2;
   const right = cx + w / 2;
@@ -1649,14 +1676,25 @@ function scoreLabelCandidate(
   const hitsLabel = placedLabels.some(
     (l) => right + 4 > l.x && left - 4 < l.x + l.w && bottom + 4 > l.y && top - 4 < l.y + l.h
   );
+  const hitsCorner = corners.some(
+    (c) =>
+      c.x >= left - CORNER_PAD &&
+      c.x <= right + CORNER_PAD &&
+      c.y >= top - CORNER_PAD &&
+      c.y <= bottom + CORNER_PAD
+  );
   const nearBottom =
     typeof viewportWorldBottom === "number" &&
     Number.isFinite(viewportWorldBottom) &&
     bottom > viewportWorldBottom - VIEWPORT_BOTTOM_PAD;
 
   return {
-    clear: !hitsCard && !hitsLabel && !nearBottom,
-    penalty: (hitsCard ? 1000 : 0) + (hitsLabel ? 500 : 0) + (nearBottom ? 100 : 0)
+    clear: !hitsCard && !hitsLabel && !hitsCorner && !nearBottom,
+    penalty:
+      (hitsCard ? 1000 : 0) +
+      (hitsLabel ? 500 : 0) +
+      (hitsCorner ? 250 : 0) +
+      (nearBottom ? 100 : 0)
   };
 }
 
@@ -1677,8 +1715,9 @@ function pointAtArcLength(pts: readonly Pt[], dist: number): Pt {
 
 /**
  * Single unified label placement rule used across static OVG, drag fast-preview, and elastic scroll:
- * always anchors to the geometric arc-length midpoint of the polyline and nudges gently only when
- * colliding with a card bounding box, another visible label, or the viewport bottom margin.
+ * prefers the exact arc-length midpoint when clear of cards/labels/interior 90° bend corners,
+ * then tries straight-segment midpoints closest to the geometric midpoint, then arc-length shifts,
+ * and finally gentle vertical nudges.
  */
 function computePolylineLabelPosition(
   pts: readonly Pt[],
@@ -1690,8 +1729,19 @@ function computePolylineLabelPosition(
   if (pts.length < 2) return pts[0] ? { x: pts[0].x, y: pts[0].y } : { x: 0, y: 0 };
 
   let totalLen = 0;
+  const segMids: Array<{ pt: Pt; midS: number; len: number }> = [];
   for (let i = 0; i < pts.length - 1; i++) {
-    totalLen += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    const a = pts[i];
+    const b = pts[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len >= 24) {
+      segMids.push({
+        pt: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        midS: totalLen + len / 2,
+        len
+      });
+    }
+    totalLen += len;
   }
   if (totalLen < 1) {
     return { x: pts[0].x, y: pts[0].y };
@@ -1700,20 +1750,36 @@ function computePolylineLabelPosition(
   const w = estimateLabelWidth(label);
   const half = totalLen / 2;
   const midPt = pointAtArcLength(pts, half);
+  const corners = pts.length > 2 ? pts.slice(1, -1) : [];
   const minS = Math.min(12, half);
   const maxS = Math.max(half, totalLen - 12);
 
+  // 1. Always prefer exact arc-length midpoint if clear (including interior bend corners)
   let best: Pt = midPt;
-  let bestPenalty = Infinity;
+  const midCheck = scoreLabelCandidate(midPt.x, midPt.y, w, placedLabels, boxes, viewportWorldBottom, corners);
+  if (midCheck.clear) return midPt;
+  let bestPenalty = midCheck.penalty;
 
-  // 1. Always prefer exact arc-length midpoint, then symmetric gentle shifts along the polyline
-  const seenDist = new Set<number>();
+  // 2. Prefer midpoints of straight segments closest to half arc-length (gently favoring longer spans)
+  segMids.sort((a, b) => (Math.abs(a.midS - half) - a.len * 0.05) - (Math.abs(b.midS - half) - b.len * 0.05));
+  for (const seg of segMids) {
+    const check = scoreLabelCandidate(seg.pt.x, seg.pt.y, w, placedLabels, boxes, viewportWorldBottom, corners);
+    if (check.clear) return seg.pt;
+    const penalty = check.penalty + Math.abs(seg.midS - half) * 0.05;
+    if (penalty < bestPenalty) {
+      bestPenalty = penalty;
+      best = seg.pt;
+    }
+  }
+
+  // 3. Symmetric gentle shifts along the polyline
+  const seenDist = new Set<number>([Math.round(half)]);
   for (const delta of LABEL_ARC_OFFSETS) {
     const s = Math.round(clamp(half + delta, minS, maxS));
     if (seenDist.has(s)) continue;
     seenDist.add(s);
-    const pt = delta === 0 ? midPt : pointAtArcLength(pts, s);
-    const check = scoreLabelCandidate(pt.x, pt.y, w, placedLabels, boxes, viewportWorldBottom);
+    const pt = pointAtArcLength(pts, s);
+    const check = scoreLabelCandidate(pt.x, pt.y, w, placedLabels, boxes, viewportWorldBottom, corners);
     if (check.clear) return pt;
     const penalty = check.penalty + Math.abs(delta) * 0.05;
     if (penalty < bestPenalty) {
@@ -1722,10 +1788,10 @@ function computePolylineLabelPosition(
     }
   }
 
-  // 2. Fallback: gentle vertical nudges around the geometric midpoint if all polyline samples collide
+  // 4. Fallback: gentle vertical nudges around the geometric midpoint if all polyline samples collide
   for (const dy of LABEL_Y_NUDGES) {
     const pt = { x: midPt.x, y: midPt.y + dy };
-    const check = scoreLabelCandidate(pt.x, pt.y, w, placedLabels, boxes, viewportWorldBottom);
+    const check = scoreLabelCandidate(pt.x, pt.y, w, placedLabels, boxes, viewportWorldBottom, corners);
     if (check.clear) return pt;
     const penalty = check.penalty + Math.abs(dy) * 0.1 + 5;
     if (penalty < bestPenalty) {

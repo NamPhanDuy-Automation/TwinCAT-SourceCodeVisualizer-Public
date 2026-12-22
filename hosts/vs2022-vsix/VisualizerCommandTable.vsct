@@ -13,6 +13,7 @@
     <Buttons>
       <Button guid="guidVisualizerPackageCmdSet" id="OpenVisualizerToolWindowId" priority="0x0100" type="Button">
         <Parent guid="guidVisualizerPackageCmdSet" id="ToolsMenuGroup" />
+        <Icon guid="guidImages" id="bmpPic1" />
         <Strings>
           <ButtonText>TwinCAT Source Code Visualizer</ButtonText>
         </Strings>
@@ -20,11 +21,16 @@
 
       <Button guid="guidVisualizerPackageCmdSet" id="VisualizeActivePouId" priority="0x0101" type="Button">
         <Parent guid="guidVisualizerPackageCmdSet" id="ToolsMenuGroup" />
+        <Icon guid="guidImages" id="bmpPic1" />
         <Strings>
           <ButtonText>Visualize Active TwinCAT POU</ButtonText>
         </Strings>
       </Button>
     </Buttons>
+
+    <Bitmaps>
+      <Bitmap guid="guidImages" href="Resources\CommandIcon.png" usedList="bmpPic1" />
+    </Bitmaps>
   </Commands>
 
   <Symbols>
@@ -34,6 +40,10 @@
       <IDSymbol name="ToolsMenuGroup" value="0x1020" />
       <IDSymbol name="OpenVisualizerToolWindowId" value="0x0100" />
       <IDSymbol name="VisualizeActivePouId" value="0x0101" />
+    </GuidSymbol>
+
+    <GuidSymbol name="guidImages" value="{9c4f2a11-7e53-4b88-a2d1-6f3e8c4b9a02}">
+      <IDSymbol name="bmpPic1" value="1" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

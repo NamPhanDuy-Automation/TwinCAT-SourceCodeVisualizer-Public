@@ -30,6 +30,13 @@ export interface CardCallbacks {
   ) => void;
 }
 
+function getParentMemberUriKey(uriLower: string): string | null {
+  const hashIdx = uriLower.indexOf("#");
+  if (hashIdx < 0) return null;
+  const lastDot = uriLower.lastIndexOf(".");
+  return lastDot > hashIdx ? uriLower.slice(0, lastDot) : null;
+}
+
 export function getKindMeta(kind: string): { short: string } {
   switch (kind) {
     case "Program":
@@ -76,6 +83,7 @@ export class CodeCard {
   private readonly bodyEl: HTMLElement;
   private readonly lineEls = new Map<number, HTMLElement>();
   private readonly memberRowEls = new Map<string, HTMLElement>();
+  private readonly flashTimers = new Map<HTMLElement, number>();
   private secondaryRefLines = new Set<number>();
   private readonly callbacks: CardCallbacks;
   private headerEl: HTMLElement | null = null;
@@ -154,6 +162,10 @@ export class CodeCard {
     return this.lastSelectedIdent;
   }
 
+  clearLastSelectedIdent(): void {
+    this.lastSelectedIdent = null;
+  }
+
   updateOutline(next: OutlineSymbolDto | OutlineFileDto): void {
     this.updateOutlineInPlace(next);
     this.callbacks.onGeometryChange(this.uri);
@@ -162,6 +174,14 @@ export class CodeCard {
   dispose(): void {
     this.cancelActiveDrag?.();
     this.cancelActiveDrag = null;
+    this.clearFlashTimers();
+  }
+
+  private clearFlashTimers(): void {
+    for (const timerId of this.flashTimers.values()) {
+      window.clearTimeout(timerId);
+    }
+    this.flashTimers.clear();
   }
 
   /**
@@ -297,7 +317,14 @@ export class CodeCard {
     if (this.el.closest(".tc-viewport")?.getAttribute("data-lod") === "compact") {
       return this.y + this.getActualHeight() / 2;
     }
-    const row = this.memberRowEls.get(targetUri.toLowerCase());
+    const key = targetUri.toLowerCase();
+    let row = this.memberRowEls.get(key);
+    if (!row) {
+      const parentKey = getParentMemberUriKey(key);
+      if (parentKey) {
+        row = this.memberRowEls.get(parentKey);
+      }
+    }
     if (!row || row.offsetParent === null) {
       return null;
     }
@@ -326,12 +353,14 @@ export class CodeCard {
     for (const [lineNo, row] of this.lineEls) {
       if (!row.classList.contains("tc-code-line")) continue;
       const wantDot = this.secondaryRefLines.has(lineNo);
-      const existingDot = row.querySelector(".tc-line-ref-dot");
+      const gutter = row.querySelector(".tc-line-ref-gutter") as HTMLElement | null;
+      if (!gutter) continue;
+      const existingDot = gutter.querySelector(".tc-line-ref-dot");
       if (wantDot && !existingDot) {
         const dot = document.createElement("span");
         dot.className = "tc-line-ref-dot";
         dot.setAttribute("aria-hidden", "true");
-        row.appendChild(dot);
+        gutter.appendChild(dot);
       } else if (!wantDot && existingDot) {
         existingDot.remove();
       }
@@ -347,9 +376,20 @@ export class CodeCard {
     }
     if (!row) return;
     row.scrollIntoView({ block: "center", inline: "nearest" });
+    const prevTimer = this.flashTimers.get(row);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+      this.flashTimers.delete(row);
+    }
     row.classList.remove("is-flash");
     void row.offsetWidth;
     row.classList.add("is-flash");
+    const targetRow = row;
+    const timerId = window.setTimeout(() => {
+      this.flashTimers.delete(targetRow);
+      targetRow.classList.remove("is-flash");
+    }, 1250);
+    this.flashTimers.set(targetRow, timerId);
   }
 
   private applyGitDataset(): { gitState: "modified" | "added" | null; rawGitStatus: string } {
@@ -550,6 +590,7 @@ export class CodeCard {
   }
 
   private renderBody(): void {
+    this.clearFlashTimers();
     this.bodyEl.innerHTML = "";
     this.lineEls.clear();
     this.memberRowEls.clear();
@@ -566,10 +607,12 @@ export class CodeCard {
 
     const sym = this.outline;
     const varRanges = sym.varRanges ?? [];
+    const inner = document.createElement("div");
+    inner.className = "tc-card-body-inner";
 
     for (const part of sym.parts) {
       if (part.CLASS_TYPE === "Symbol") {
-        this.bodyEl.appendChild(this.buildMemberRow(part));
+        inner.appendChild(this.buildMemberRow(part));
         continue;
       }
 
@@ -668,15 +711,21 @@ export class CodeCard {
         codeSpan.className = "tc-line-code";
         codeSpan.innerHTML = hl.html;
 
+        const refGutter = document.createElement("span");
+        refGutter.className = "tc-line-ref-gutter";
+        refGutter.setAttribute("aria-hidden", "true");
+
         row.appendChild(ln);
         row.appendChild(codeSpan);
+        row.appendChild(refGutter);
         codeBlock.appendChild(row);
         this.lineEls.set(hl.virtualLine, row);
       }
 
-      this.bodyEl.appendChild(codeBlock);
+      inner.appendChild(codeBlock);
     }
 
+    this.bodyEl.appendChild(inner);
     this.applySecondaryRefDots();
   }
 
@@ -843,15 +892,18 @@ export class CodeCard {
       const startMouseY = e.clientY;
       let hasMoved = false;
       this.cancelActiveDrag?.();
-      this.callbacks.onGroupDragStart(this.uri);
 
       const onMove = (ev: MouseEvent) => {
         if (ev.buttons === 0) {
           onUp();
           return;
         }
-        if (!hasMoved && Math.hypot(ev.clientX - startMouseX, ev.clientY - startMouseY) >= 3) {
+        if (!hasMoved) {
+          if (Math.hypot(ev.clientX - startMouseX, ev.clientY - startMouseY) < 3) {
+            return;
+          }
           hasMoved = true;
+          this.callbacks.onGroupDragStart(this.uri);
         }
         const zoom = Math.max(0.05, this.callbacks.getZoom());
         const dx = Math.round((ev.clientX - startMouseX) / zoom);
@@ -866,7 +918,9 @@ export class CodeCard {
         if (this.cancelActiveDrag === onUp) {
           this.cancelActiveDrag = null;
         }
-        this.callbacks.onGroupDragEnd();
+        if (hasMoved) {
+          this.callbacks.onGroupDragEnd();
+        }
         if (wasInMulti && !hasMoved) {
           this.callbacks.onSelect(this.uri);
         }
@@ -884,7 +938,7 @@ export class CodeCard {
       e.stopPropagation();
 
       this.cancelActiveDrag?.();
-      this.callbacks.onResizeStart?.(this.uri);
+      let hasResized = false;
       const startMouseX = e.clientX;
       const startMouseY = e.clientY;
       const startW = this.width;
@@ -894,6 +948,10 @@ export class CodeCard {
         if (ev.buttons === 0) {
           onUp();
           return;
+        }
+        if (!hasResized) {
+          hasResized = true;
+          this.callbacks.onResizeStart?.(this.uri);
         }
         const zoom = Math.max(0.05, this.callbacks.getZoom());
         this.width = Math.max(280, Math.round(startW + (ev.clientX - startMouseX) / zoom));
@@ -909,7 +967,9 @@ export class CodeCard {
         if (this.cancelActiveDrag === onUp) {
           this.cancelActiveDrag = null;
         }
-        this.callbacks.onResizeEnd?.(this.uri);
+        if (hasResized) {
+          this.callbacks.onResizeEnd?.(this.uri);
+        }
       };
 
       this.cancelActiveDrag = onUp;

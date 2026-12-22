@@ -2,6 +2,7 @@ import type { EdgeStyleMode, WorkspaceObjectSummaryDto } from "../types.ts";
 
 export interface ToolbarCallbacks {
   onLoadWorkspace: () => void;
+  onRefreshWorkspace: () => void;
   onVisualizeActive: () => void;
   onProjectOverview: () => void;
   onOpenObject: (name: string) => void;
@@ -9,7 +10,6 @@ export interface ToolbarCallbacks {
   onLinkOpen: (mode: "both" | "outgoing" | "incoming") => void;
   onClearLinks: () => void;
   onFindRefs: () => void;
-  onRefreshGit: () => void;
   onToggleEdgeStyle: (next: EdgeStyleMode) => void;
   onToggleEdgeLabels: (show: boolean) => void;
   onToggleGroupRefs: (enabled: boolean) => void;
@@ -21,6 +21,7 @@ export class Toolbar {
   private readonly pickerWrap: HTMLElement;
   private readonly objectSelect: HTMLInputElement;
   private readonly pickerDropdown: HTMLElement;
+  private readonly expandBtn: HTMLButtonElement;
   private readonly linkModeSelect: HTMLSelectElement;
   private readonly edgeStyleBtn: HTMLButtonElement;
   private readonly edgeLabelsBtn: HTMLButtonElement;
@@ -76,6 +77,7 @@ export class Toolbar {
 
     const workspaceGroup = addGroup("Workspace");
     addBtn(workspaceGroup, "Load Solution...", "Load .plcproj / .tsproj / .sln / folder", cb.onLoadWorkspace);
+    addBtn(workspaceGroup, "Refresh", "Rescan workspace files and Git status", cb.onRefreshWorkspace);
     addBtn(workspaceGroup, "Active POU", "Visualize active document in IDE", cb.onVisualizeActive);
     addBtn(workspaceGroup, "Overview", "Open Project Overview card", cb.onProjectOverview);
     addSep();
@@ -144,7 +146,7 @@ export class Toolbar {
       },
       "tc-btn tc-btn-primary"
     );
-    addBtn(pickerGroup, "Expand", "Auto-expand 1 dependency level", () => {
+    this.expandBtn = addBtn(pickerGroup, "Expand", "Auto-expand 1 dependency level", () => {
       this.hideDropdown();
       cb.onExpand(this.objectSelect.value.trim());
     });
@@ -172,11 +174,10 @@ export class Toolbar {
     addBtn(
       topologyGroup,
       "Clear Link",
-      "Remove links between selected cards, or extra open-window links",
+      "Clear links connected to selected card, or links between multi-selected cards",
       cb.onClearLinks
     );
     addBtn(topologyGroup, "Find Refs", "Find project-wide references", cb.onFindRefs);
-    addBtn(topologyGroup, "Refresh Git", "Refresh git status", cb.onRefreshGit);
     addSep();
 
     const viewGroup = addGroup("Canvas view");
@@ -245,6 +246,13 @@ export class Toolbar {
   setGroupRefs(enabled: boolean): void {
     this.groupRefsEnabled = enabled;
     this.syncGroupRefsLabel();
+  }
+
+  setExpandEnabled(enabled: boolean): void {
+    this.expandBtn.disabled = !enabled;
+    this.expandBtn.title = enabled
+      ? "Auto-expand 1 dependency level"
+      : "Overview card cannot be expanded";
   }
 
   setWorkspaceObjects(objects: WorkspaceObjectSummaryDto[]): void {

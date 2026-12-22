@@ -100,13 +100,16 @@ namespace TwinCAT.CodeVisualizer.Vsix.ToolWindows
             if (_bridge == null)
             {
                 _bridge = new VsTwinCatBridge(serviceProvider);
+                _bridge.DocumentFrameChanged += OnBridgeDocumentFrameChanged;
             }
             if (_rdtTracker == null)
             {
                 _rdtTracker = new RdtDocumentTracker(serviceProvider);
                 _rdtTracker.DirtyFilesChanged += OnRdtDirtyFilesChanged;
                 _rdtTracker.DocumentSaved += OnRdtDocumentSaved;
+                _rdtTracker.ProjectFilesChanged += OnRdtProjectFilesChanged;
             }
+            _rdtTracker.SetPollingActive(IsVisible && !_disposed);
             _airspaceGuard?.AttachServiceProvider(serviceProvider);
         }
 
@@ -122,6 +125,11 @@ namespace TwinCAT.CodeVisualizer.Vsix.ToolWindows
 
             AttachMainWindowMemoryHooks();
             UpdateMemoryUsageTargetLevel();
+            _rdtTracker?.SetPollingActive(IsVisible && !_disposed);
+            if (IsVisible)
+            {
+                _rdtTracker?.RequestRescan();
+            }
             StartWebViewOnce();
         }
 
@@ -198,12 +206,19 @@ namespace TwinCAT.CodeVisualizer.Vsix.ToolWindows
         private void OnControlUnloaded(object sender, RoutedEventArgs e)
         {
             DetachMainWindowMemoryHooks();
+            _rdtTracker?.SetPollingActive(false);
             UpdateMemoryUsageTargetLevel();
         }
 
         private void OnControlIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
             UpdateMemoryUsageTargetLevel();
+            bool visible = IsVisible && !_disposed;
+            _rdtTracker?.SetPollingActive(visible);
+            if (visible)
+            {
+                _rdtTracker?.RequestRescan();
+            }
         }
 
         private void AttachMainWindowMemoryHooks()
@@ -235,6 +250,10 @@ namespace TwinCAT.CodeVisualizer.Vsix.ToolWindows
         {
             // Hint Chromium memory level only; NEVER hide or snapshot WebView2 on deactivation.
             UpdateMemoryUsageTargetLevel();
+            if (IsVisible && !_disposed && _trackedMainWindow != null && _trackedMainWindow.IsActive)
+            {
+                _rdtTracker?.RequestRescan();
+            }
         }
 
         private void UpdateMemoryUsageTargetLevel()
@@ -884,8 +903,26 @@ namespace TwinCAT.CodeVisualizer.Vsix.ToolWindows
                         _session.Sidecar != null &&
                         _session.Sidecar.IsRunning)
                     {
-                        UpdateFileIndexFromSummary(_session.LastSummary);
-                        PostNotification("host/workspaceLoaded", _session.LastSummary);
+                        JToken summaryToSend = _session.LastSummary;
+                        try
+                        {
+                            var freshSummary = await _session.Sidecar
+                                .CallAsync("workspace/getSummary", new { }, TimeSpan.FromSeconds(10))
+                                .ConfigureAwait(false);
+                            if (_disposed || _session == null)
+                                return;
+                            if (freshSummary != null)
+                            {
+                                _session.LastSummary = freshSummary;
+                                summaryToSend = freshSummary;
+                            }
+                        }
+                        catch
+                        {
+                            // Fall back to cached LastSummary if transient RPC fails
+                        }
+                        UpdateFileIndexFromSummary(summaryToSend);
+                        PostNotification("host/workspaceLoaded", summaryToSend);
                         PublishDirtyState(force: false);
                     }
                     else
@@ -948,6 +985,10 @@ namespace TwinCAT.CodeVisualizer.Vsix.ToolWindows
 
                 case "host/pickWorkspace":
                     await PickAndLoadWorkspaceAsync();
+                    break;
+
+                case "host/refreshWorkspace":
+                    await RefreshWorkspaceAsync();
                     break;
 
                 case "host/visualizeActive":
@@ -1168,10 +1209,90 @@ namespace TwinCAT.CodeVisualizer.Vsix.ToolWindows
             PostRawJson(json);
         }
 
+        private async Task RefreshWorkspaceAsync()
+        {
+            var session = _session;
+            if (session == null || _disposed)
+                return;
+
+            var sidecar = session.Sidecar;
+            if (session.WorkspaceLoaded && sidecar != null && sidecar.IsRunning)
+            {
+                try
+                {
+                    var result = await sidecar.CallAsync("workspace/reload", new { }, TimeSpan.FromSeconds(120))
+                        .ConfigureAwait(false);
+                    if (_disposed || !ReferenceEquals(_session, session))
+                        return;
+
+                    if (result?["summary"] is JToken freshSummary)
+                    {
+                        session.LastSummary = freshSummary;
+                        UpdateFileIndexFromSummary(freshSummary);
+                    }
+                    if (result != null)
+                    {
+                        PostNotification("host/workspaceRefreshed", result);
+                    }
+
+                    if (_rdtTracker != null)
+                    {
+                        var initialDirty = await _rdtTracker.ScanOpenDocumentsAsync();
+                        if (_disposed)
+                            return;
+                        _latestDirtyFiles = initialDirty;
+                        PublishDirtyState(force: true);
+                    }
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    PostHostStatus("Refresh failed: " + ex.Message);
+                    return;
+                }
+            }
+
+            await LoadCurrentSolutionAsync();
+        }
+
+        private void OnBridgeDocumentFrameChanged()
+        {
+            _rdtTracker?.RequestRescan();
+        }
+
         private void OnRdtDirtyFilesChanged(IReadOnlyList<string> dirtyFiles)
         {
             _latestDirtyFiles = dirtyFiles;
             PublishDirtyState(force: false);
+        }
+
+        private void OnRdtProjectFilesChanged(IReadOnlyList<string> paths)
+        {
+            if (_session == null || _disposed || paths == null || paths.Count == 0)
+                return;
+
+            var batch = new List<string>(paths);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var sidecar = await EnsureSidecarAndWorkspaceAsync().ConfigureAwait(false);
+                    if (sidecar == null || _disposed)
+                        return;
+
+                    string payload = JsonConvert.SerializeObject(new
+                    {
+                        jsonrpc = "2.0",
+                        method = "workspace/syncFiles",
+                        @params = new { paths = batch }
+                    }, Formatting.None);
+                    await sidecar.SendRawJsonAsync(payload).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Ignore transient errors if sidecar is restarting/disposed
+                }
+            });
         }
 
         private void OnRdtDocumentSaved(string normalizedPath)
@@ -1493,12 +1614,17 @@ namespace TwinCAT.CodeVisualizer.Vsix.ToolWindows
             {
                 _rdtTracker.DirtyFilesChanged -= OnRdtDirtyFilesChanged;
                 _rdtTracker.DocumentSaved -= OnRdtDocumentSaved;
+                _rdtTracker.ProjectFilesChanged -= OnRdtProjectFilesChanged;
                 _rdtTracker.Dispose();
                 _rdtTracker = null;
             }
 
-            _bridge?.Dispose();
-            _bridge = null;
+            if (_bridge != null)
+            {
+                _bridge.DocumentFrameChanged -= OnBridgeDocumentFrameChanged;
+                _bridge.Dispose();
+                _bridge = null;
+            }
         }
     }
 }

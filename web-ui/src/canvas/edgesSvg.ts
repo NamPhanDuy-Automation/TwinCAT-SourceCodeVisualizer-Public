@@ -222,7 +222,8 @@ export class EdgesSvgLayer {
       interactingUris: this.interactingUris,
       scrollingUris: this.scrollingUris,
       cachedGeometries: this.cachedFullGeometries,
-      viewportWorldBottom: this.getViewportWorldBottom?.()
+      viewportWorldBottom: this.getViewportWorldBottom?.(),
+      groupRefsEnabled: this.groupRefsEnabled
     });
     if (this.interactingUris.size === 0 && this.scrollingUris.size === 0) {
       this.cachedFullGeometries = geometries;

@@ -1442,10 +1442,34 @@ impl Workspace {
         let mut sorted_uris: Vec<&String> = open_set.iter().collect();
         sorted_uris.sort();
 
+        let match_direction = |src: &str, dst: &str| -> Option<&'static str> {
+            if let Some(focus) = focus_uri.filter(|s| !s.is_empty()) {
+                let is_out = src.eq_ignore_ascii_case(focus);
+                let is_in = dst.eq_ignore_ascii_case(focus);
+                let (include, direction) = match norm_mode.as_str() {
+                    "outgoing" => (is_out, "outgoing"),
+                    "incoming" => (is_in, "incoming"),
+                    _ => (is_out || is_in, if is_out { "outgoing" } else { "incoming" }),
+                };
+                if include {
+                    Some(direction)
+                } else {
+                    None
+                }
+            } else {
+                Some(if norm_mode == "incoming" {
+                    "incoming"
+                } else {
+                    "outgoing"
+                })
+            }
+        };
+
         for src_uri in sorted_uris {
             let Some(src_obj) = self.get_by_uri(src_uri) else {
                 continue;
             };
+            let src_lower = src_obj.uri.to_ascii_lowercase();
 
             for dep in self.resolve_dependencies(src_obj, false) {
                 let target_obj = dep.target;
@@ -1453,41 +1477,15 @@ impl Workspace {
                 let label = dep.label;
                 let edge_kind = dep.edge_kind;
                 let target_lower = target_obj.uri.to_ascii_lowercase();
-                if !open_set.contains(&target_lower)
-                    || src_obj.uri.eq_ignore_ascii_case(&target_obj.uri)
-                {
+                if !open_set.contains(&target_lower) || src_lower == target_lower {
                     continue;
                 }
 
-                let (include, direction) = if let Some(focus) = focus_uri.filter(|s| !s.is_empty())
-                {
-                    let is_out = src_obj.uri.eq_ignore_ascii_case(focus);
-                    let is_in = target_obj.uri.eq_ignore_ascii_case(focus);
-                    match norm_mode.as_str() {
-                        "outgoing" => (is_out, "outgoing"),
-                        "incoming" => (is_in, "incoming"),
-                        _ => (is_out || is_in, if is_out { "outgoing" } else { "incoming" }),
-                    }
-                } else {
-                    (
-                        true,
-                        if norm_mode == "incoming" {
-                            "incoming"
-                        } else {
-                            "outgoing"
-                        },
-                    )
+                let Some(direction) = match_direction(&src_obj.uri, &target_obj.uri) else {
+                    continue;
                 };
 
-                if !include {
-                    continue;
-                }
-
-                let pair_key = format!(
-                    "{}->{}",
-                    src_obj.uri.to_ascii_lowercase(),
-                    target_obj.uri.to_ascii_lowercase()
-                );
+                let pair_key = format!("{}->{}", src_lower, target_lower);
                 let occ_line = anchor_range.map(|r| r[0].line);
                 if let Some(&idx) = seen_pairs.get(&pair_key) {
                     if edge_kind_priority(&edge_kind) > edge_kind_priority(&results[idx].edge_kind) {
@@ -1513,6 +1511,48 @@ impl Workspace {
                         anchor_range,
                         occurrences,
                     });
+                }
+            }
+
+            // Emit structural parent -> member links when both are open (anchoring to member rows via anchor_range: None).
+            let mut push_structural_link = |target_uri: &str, target_lower: &str, label: String| {
+                if src_lower == target_lower {
+                    return;
+                }
+                let Some(direction) = match_direction(&src_obj.uri, target_uri) else {
+                    return;
+                };
+                let pair_key = format!("{}->{}", src_lower, target_lower);
+                if let std::collections::hash_map::Entry::Vacant(e) = seen_pairs.entry(pair_key) {
+                    e.insert(results.len());
+                    results.push(OpenWindowLinkDto {
+                        source_uri: src_obj.uri.clone(),
+                        target_uri: target_uri.to_string(),
+                        direction: direction.to_string(),
+                        label,
+                        edge_kind: "call".to_string(),
+                        anchor_range: None,
+                        occurrences: Vec::new(),
+                    });
+                }
+            };
+
+            for member in &src_obj.members {
+                let member_lower = member.uri.to_ascii_lowercase();
+                if open_set.contains(&member_lower) {
+                    push_structural_link(&member.uri, &member_lower, member.name.clone());
+                } else {
+                    // If the intermediate Property card is closed, link parent POU/FB directly to open Get/Set accessors.
+                    for grand in &member.members {
+                        let grand_lower = grand.uri.to_ascii_lowercase();
+                        if open_set.contains(&grand_lower) {
+                            push_structural_link(
+                                &grand.uri,
+                                &grand_lower,
+                                format!("{}.{}", member.name, grand.name),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -2029,7 +2069,15 @@ fn get_heading_display_text(obj: &PlcSymbolIr, lines: &[&str]) -> String {
         }
     }
 
-    let cleaned = String::from_utf16_lossy(&kept_utf16).trim().to_string();
+    let mut cleaned = String::from_utf16_lossy(&kept_utf16).trim().to_string();
+    if matches!(
+        obj.kind,
+        PlcObjectKind::Struct | PlcObjectKind::Enum | PlcObjectKind::Union | PlcObjectKind::Alias
+    ) {
+        cleaned = cleaned
+            .trim_end_matches(|c: char| c == ':' || c.is_whitespace())
+            .to_string();
+    }
     if cleaned.is_empty() {
         obj.name.clone()
     } else {

@@ -71,14 +71,20 @@ class VisualizerApp {
   constructor(rootEl: HTMLElement) {
     this.toolbar = new Toolbar(rootEl, {
       onLoadWorkspace: () => this.handlePickWorkspace(),
+      onRefreshWorkspace: () => void this.refreshWorkspace(),
       onVisualizeActive: () => this.bridge.notifyHost("host/visualizeActive"),
       onProjectOverview: () => this.openProjectOverview(),
       onOpenObject: (name) => this.openObjectByName(name),
-      onExpand: (name) => this.expandObject(name, 1),
+      onExpand: (name) => {
+        if (this.isOnlyOverviewSelected()) {
+          this.statusBar.setStatus("Overview card cannot be expanded.");
+          return;
+        }
+        void this.expandObject(name, 1);
+      },
       onLinkOpen: (mode) => this.linkOpenWindows(null, mode),
-      onClearLinks: () => this.clearExtraLinks(null),
+      onClearLinks: () => this.clearLinks(null),
       onFindRefs: () => this.triggerFindReferencesFromSelection(),
-      onRefreshGit: () => this.refreshGit(),
       onToggleEdgeStyle: (style) => {
         this.edgesLayer.setEdgeStyle(style);
         this.statusBar.setEdgeStyle(style);
@@ -233,6 +239,16 @@ class VisualizerApp {
           this.applyWorkspaceSummary(rawParams as LoadWorkspaceResultDto);
           break;
         }
+        case "host/workspaceRefreshed": {
+          void this.handleWorkspaceRefreshed(
+            rawParams as {
+              summary?: LoadWorkspaceResultDto;
+              objectsUpdated?: ObjectsUpdatedNotificationDto | null;
+              gitStatuses?: Record<string, string>;
+            }
+          );
+          break;
+        }
         case "host/workspaceCleared": {
           this.clearView();
           this.workspaceObjects = [];
@@ -313,9 +329,7 @@ class VisualizerApp {
       } else if (e.key === "Escape") {
         this.variableTooltip.hide();
         this.edgeRefsPopover.hide();
-        if (this.selectedUris.size > 0) {
-          this.clearSelection();
-        }
+        this.clearSelection();
       } else if (e.key === "Delete" && this.selectedUris.size > 0) {
         const active = document.activeElement as HTMLElement | null;
         if (
@@ -397,7 +411,7 @@ class VisualizerApp {
   }
 
   private async expandObject(uriOrName: string, depth: 1 | 2): Promise<void> {
-    const target = uriOrName || this.getSelectedCardTitle() || "MAIN";
+    const target = uriOrName || this.getSelectedSymbolCard()?.title || "MAIN";
     try {
       const graph = await this.bridge.call<AutoExpandGraphDto | null>("graph/autoExpand", {
         uriOrName: target,
@@ -685,17 +699,9 @@ class VisualizerApp {
 
       const subset = useSelection ? new Set(openUris.map((u) => u.toLowerCase())) : null;
       if (subset) {
-        for (let i = this.edges.length - 1; i >= 0; i--) {
-          const e = this.edges[i];
-          if (!e.extra) continue;
-          const s = e.sourceUri.toLowerCase();
-          const t = e.targetUri.toLowerCase();
-          if (subset.has(s) && subset.has(t)) {
-            this.edges.splice(i, 1);
-          }
-        }
+        this.removeEdgesMatching((e, s, t) => Boolean(e.extra) && subset.has(s) && subset.has(t));
       } else {
-        this.clearExtraLinks(focusUri, true);
+        this.removeExtraLinksForRefresh(focusUri);
       }
 
       let linkedCount = 0;
@@ -776,63 +782,74 @@ class VisualizerApp {
     }
   }
 
-  private clearExtraLinks(focusUri: string | null = null, ignoreMultiSelection = false): void {
-    const useMultiSelection =
-      !ignoreMultiSelection &&
-      this.selectedUris.size >= 2 &&
-      (focusUri === null || this.selectedUris.has(focusUri.toLowerCase()));
-
-    const useSingleSelection =
-      !ignoreMultiSelection &&
-      this.selectedUris.size === 1 &&
-      (focusUri === null || this.selectedUris.has(focusUri.toLowerCase()));
-
+  private removeEdgesMatching(
+    predicate: (edge: CanvasEdgeModel, srcLower: string, dstLower: string) => boolean
+  ): number {
     let removed = 0;
     for (let i = this.edges.length - 1; i >= 0; i--) {
       const e = this.edges[i];
-      const srcLower = e.sourceUri.toLowerCase();
-      const dstLower = e.targetUri.toLowerCase();
-
-      if (useMultiSelection) {
-        if (!this.selectedUris.has(srcLower) || !this.selectedUris.has(dstLower)) {
-          continue;
-        }
+      if (predicate(e, e.sourceUri.toLowerCase(), e.targetUri.toLowerCase())) {
         this.edges.splice(i, 1);
         removed++;
-        continue;
       }
-
-      if (!e.extra) continue;
-      if (useSingleSelection) {
-        if (!this.selectedUris.has(srcLower) && !this.selectedUris.has(dstLower)) {
-          continue;
-        }
-      } else if (
-        focusUri &&
-        srcLower !== focusUri.toLowerCase() &&
-        dstLower !== focusUri.toLowerCase()
-      ) {
-        continue;
-      }
-      this.edges.splice(i, 1);
-      removed++;
     }
+    return removed;
+  }
+
+  private removeExtraLinksForRefresh(focusUri: string | null): void {
+    const focusLower = focusUri?.toLowerCase() ?? null;
+    this.removeEdgesMatching(
+      (e, s, t) => Boolean(e.extra) && (focusLower === null || s === focusLower || t === focusLower)
+    );
+  }
+
+  private clearLinks(focusUri: string | null = null): void {
+    this.edgeRefsPopover.hide();
+
+    const useMultiSelection =
+      this.selectedUris.size >= 2 &&
+      (focusUri === null || this.selectedUris.has(focusUri.toLowerCase()));
+
+    let singleTargetKey: string | null = null;
+    if (!useMultiSelection) {
+      if (focusUri !== null) {
+        singleTargetKey = focusUri.toLowerCase();
+      } else if (this.selectedUris.size === 1) {
+        singleTargetKey = Array.from(this.selectedUris)[0] ?? null;
+      }
+    }
+
+    const removed = this.removeEdgesMatching((e, srcLower, dstLower) => {
+      if (useMultiSelection) {
+        return this.selectedUris.has(srcLower) && this.selectedUris.has(dstLower);
+      }
+      if (singleTargetKey !== null) {
+        return srcLower === singleTargetKey || dstLower === singleTargetKey;
+      }
+      return Boolean(e.extra);
+    });
+
     this.syncViewportAndEdges();
-    if (!ignoreMultiSelection) {
+    if (useMultiSelection) {
       this.statusBar.setStatus(
-        useMultiSelection
-          ? `Cleared ${removed} link(s) between ${this.selectedUris.size} selected card(s).`
-          : `Cleared ${removed} extra link(s).`
+        `Cleared ${removed} link(s) between ${this.selectedUris.size} selected card(s).`
       );
+    } else if (singleTargetKey !== null) {
+      const targetTitle = this.cards.get(singleTargetKey)?.title ?? "selected card";
+      this.statusBar.setStatus(`Cleared ${removed} link(s) connected to '${targetTitle}'.`);
+    } else {
+      this.statusBar.setStatus(`Cleared ${removed} extra link(s).`);
     }
   }
 
   private triggerFindReferencesFromSelection(): void {
-    const card = this.selectedUri
-      ? this.cards.get(this.selectedUri.toLowerCase())
-      : this.cards.values().next().value;
+    if (this.selectedUris.size === 0) {
+      this.statusBar.setStatus("Select a PLC card or symbol first.");
+      return;
+    }
+    const card = this.getSelectedSymbolCard();
     if (!card) {
-      this.statusBar.setStatus("Select a PLC card first.");
+      this.statusBar.setStatus("Select a PLC symbol card first.");
       return;
     }
     const ident = card.getLastSelectedIdent();
@@ -932,6 +949,60 @@ class VisualizerApp {
     return changed;
   }
 
+  private async refreshWorkspace(): Promise<void> {
+    if (this.bridge.mode === "browser") {
+      await this.refreshGit();
+      await this.refreshOpenOverviewCard();
+      this.statusBar.setStatus("Refreshed mock workspace and Git status.");
+      return;
+    }
+    this.statusBar.setStatus("Refreshing workspace...");
+    this.bridge.notifyHost("host/refreshWorkspace");
+  }
+
+  private async handleWorkspaceRefreshed(payload: {
+    summary?: LoadWorkspaceResultDto;
+    objectsUpdated?: ObjectsUpdatedNotificationDto | null;
+    gitStatuses?: Record<string, string>;
+  }): Promise<void> {
+    if (payload.summary) {
+      this.workspaceObjects = [...(payload.summary.objects ?? [])];
+      this.toolbar.setWorkspaceObjects(this.workspaceObjects);
+      this.statusBar.setWorkspace(payload.summary.workspaceName, payload.summary.workspacePath);
+    }
+
+    if (payload.objectsUpdated) {
+      await this.handleObjectsUpdated(payload.objectsUpdated);
+      return;
+    }
+
+    if (payload.gitStatuses) {
+      this.applyGitStatusMap(payload.gitStatuses, false);
+    }
+    await this.refreshOpenOverviewCard();
+    const count = payload.summary?.rootCount ?? this.workspaceObjects.filter((o) => !o.parentQualifiedName).length;
+    this.statusBar.setStatus(`Refreshed workspace (${count} object(s)).`);
+  }
+
+  private async refreshOpenOverviewCard(expectedSyncGen?: number): Promise<void> {
+    const overviewCards = Array.from(this.cards.values()).filter((c) => c.kindType === "file");
+    if (overviewCards.length === 0) return;
+
+    try {
+      const overview = await this.bridge.call<OutlineFileDto>("workspace/getOverview");
+      if (expectedSyncGen !== undefined && expectedSyncGen !== this.syncGeneration) {
+        return;
+      }
+      if (!overview) return;
+      for (const card of overviewCards) {
+        card.updateOutlineInPlace(overview);
+      }
+      this.syncViewportAndEdges();
+    } catch {
+      // Keep existing Overview card contents if refresh fails
+    }
+  }
+
   private async refreshGit(): Promise<void> {
     try {
       const statuses = await this.bridge.call<Record<string, string>>("git/refresh");
@@ -987,7 +1058,7 @@ class VisualizerApp {
   private async handleObjectsUpdated(payload: ObjectsUpdatedNotificationDto): Promise<void> {
     const syncGen = ++this.syncGeneration;
     for (const removedUri of payload.removedUris ?? []) {
-      this.closeCard(removedUri);
+      this.closeCard(removedUri, false);
     }
 
     const updatedSourceUris = new Set<string>();
@@ -1077,6 +1148,17 @@ class VisualizerApp {
 
     if (updatedOpenCount > 0 || (payload.removedUris?.length ?? 0) > 0) {
       this.syncViewportAndEdges();
+    }
+
+    const hasWorkspaceDiff =
+      (payload.changedUris?.length ?? 0) > 0 ||
+      (payload.removedUris?.length ?? 0) > 0 ||
+      (payload.outlines?.length ?? 0) > 0;
+    if (hasWorkspaceDiff) {
+      await this.refreshOpenOverviewCard(syncGen);
+      if (syncGen !== this.syncGeneration) {
+        return;
+      }
     }
 
     // Update edgeKind/label/anchorLine for edges originating from updated cards without touching
@@ -1352,7 +1434,7 @@ class VisualizerApp {
     this.cancelScheduledHostStateSnapshot();
     try {
       for (const uri of Array.from(this.cards.keys())) {
-        this.closeCard(uri);
+        this.closeCard(uri, false);
       }
       this.edges.length = 0;
 
@@ -1501,11 +1583,11 @@ class VisualizerApp {
     return card;
   }
 
-  private closeCard(uri: string): void {
+  private closeCard(uri: string, closeGroup = true): void {
     const key = uri.toLowerCase();
     if (!this.cards.has(key)) return;
 
-    if (this.selectedUris.size > 1 && this.selectedUris.has(key)) {
+    if (closeGroup && this.selectedUris.size > 1 && this.selectedUris.has(key)) {
       this.closeSelectedCards();
       return;
     }
@@ -1515,11 +1597,20 @@ class VisualizerApp {
     if (this.cascadeRootUri === key) {
       this.cascadeRootUri = null;
     }
+    if (!this.selectedUri && this.selectedUris.size > 0) {
+      const remaining = Array.from(this.selectedUris);
+      for (let i = remaining.length - 1; i >= 0; i--) {
+        const card = this.cards.get(remaining[i]);
+        if (card) {
+          this.selectedUri = card.uri;
+          break;
+        }
+      }
+    }
     if (this.selectedUris.size === 0) {
       this.selectionSource = "none";
     }
-    this.syncFocusedEdges();
-    this.syncViewportAndEdges();
+    this.syncSelectionUi();
   }
 
   private closeSelectedCards(): void {
@@ -1535,8 +1626,7 @@ class VisualizerApp {
     for (const targetKey of toClose) {
       this.removeSingleCard(targetKey);
     }
-    this.syncFocusedEdges();
-    this.syncViewportAndEdges();
+    this.syncSelectionUi();
     this.statusBar.setStatus(
       wasCascade
         ? `Closed ${toClose.length} linked card(s).`
@@ -1552,14 +1642,7 @@ class VisualizerApp {
     this.cards.delete(key);
     this.variableTooltip.hide();
     this.edgeRefsPopover.hide();
-    for (let i = this.edges.length - 1; i >= 0; i--) {
-      if (
-        this.edges[i].sourceUri.toLowerCase() === key ||
-        this.edges[i].targetUri.toLowerCase() === key
-      ) {
-        this.edges.splice(i, 1);
-      }
-    }
+    this.removeEdgesMatching((_e, s, t) => s === key || t === key);
     if (this.selectedUri?.toLowerCase() === key) this.selectedUri = null;
     if (this.hoveredUri?.toLowerCase() === key) this.hoveredUri = null;
   }
@@ -1635,7 +1718,7 @@ class VisualizerApp {
       this.viewport.fitAll();
       restoreScrollPositions();
       this.syncViewportAndEdges();
-      this.statusBar.setStatus(`Auto-arranged ${positions.size} card(s) with Port-Aware Sugiyama.`);
+      this.statusBar.setStatus(`Auto-arranged ${positions.size} card(s).`);
     } catch (err) {
       this.statusBar.setStatus(`Auto Layout failed: ${errorMessage(err)}`);
     } finally {
@@ -1676,15 +1759,41 @@ class VisualizerApp {
     this.dragSnapshot = [];
     this.refsPanel.hide();
     this.contextMenu.hide();
-    this.syncFocusedEdges();
-    this.syncViewportAndEdges();
+    this.syncSelectionUi();
     this.viewport.fitAll();
     this.statusBar.setStatus("Cleared canvas view.");
   }
 
-  private applySelectionVisuals(): void {
+  private isOnlyOverviewSelected(): boolean {
+    if (this.selectedUris.size === 0) return false;
+    return Array.from(this.selectedUris).every(
+      (k) => this.cards.get(k)?.kindType === "file"
+    );
+  }
+
+  private syncSelectionUi(): void {
+    this.toolbar.setExpandEnabled(!this.isOnlyOverviewSelected());
+    this.syncFocusedEdges();
+    this.syncViewportAndEdges();
+  }
+
+  private clearAllCardSelectedIdents(): void {
     for (const c of this.cards.values()) {
-      c.setSelected(this.selectedUris.has(c.uri.toLowerCase()));
+      c.clearLastSelectedIdent();
+    }
+    window.getSelection()?.removeAllRanges();
+  }
+
+  private applySelectionVisuals(): void {
+    for (const [key, c] of this.cards) {
+      const isSelected = this.selectedUris.has(key);
+      c.setSelected(isSelected);
+      if (!isSelected) {
+        c.clearLastSelectedIdent();
+      }
+    }
+    if (this.selectedUris.size === 0) {
+      window.getSelection()?.removeAllRanges();
     }
     if (this.selectedUri) {
       const card = this.cards.get(this.selectedUri.toLowerCase());
@@ -1692,8 +1801,7 @@ class VisualizerApp {
         this.toolbar.setSelectedObjectName(card.title);
       }
     }
-    this.syncFocusedEdges();
-    this.syncViewportAndEdges();
+    this.syncSelectionUi();
   }
 
   private selectCard(uri: string): void {
@@ -1770,6 +1878,7 @@ class VisualizerApp {
   }
 
   private clearSelection(): void {
+    this.clearAllCardSelectedIdents();
     if (
       this.selectedUris.size === 0 &&
       !this.selectedUri &&
@@ -1991,9 +2100,21 @@ class VisualizerApp {
     });
   }
 
-  private getSelectedCardTitle(): string | null {
-    if (!this.selectedUri) return null;
-    return this.cards.get(this.selectedUri.toLowerCase())?.title ?? null;
+  private getSelectedSymbolCard(): CodeCard | null {
+    if (this.selectedUri) {
+      const active = this.cards.get(this.selectedUri.toLowerCase());
+      if (active && active.kindType === "symbol") {
+        return active;
+      }
+    }
+    const keys = Array.from(this.selectedUris);
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const card = this.cards.get(keys[i]);
+      if (card && card.kindType === "symbol") {
+        return card;
+      }
+    }
+    return null;
   }
 
   private handleEdgeOffsetChange(edgeId: string, manualOffset: number | undefined): void {
@@ -2186,7 +2307,7 @@ class VisualizerApp {
       { type: "item", label: "Link Open: Outgoing", onClick: () => void this.linkOpenWindows(uri, "outgoing") },
       { type: "item", label: "Link Open: Incoming", onClick: () => void this.linkOpenWindows(uri, "incoming") },
       { type: "item", label: "Link Open: Both", onClick: () => void this.linkOpenWindows(uri, "both") },
-      { type: "item", label: "Clear Link", onClick: () => this.clearExtraLinks(uri) },
+      { type: "item", label: "Clear Link", onClick: () => this.clearLinks(uri) },
       { type: "separator" },
       { type: "item", label: "Find References in Project", onClick: () => void this.findReferences(uri) },
       { type: "item", label: "Open Parent / Overview", onClick: () => void this.openParent(uri) },

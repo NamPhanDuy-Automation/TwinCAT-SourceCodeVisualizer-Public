@@ -2,7 +2,7 @@ use crate::adapters::{file_uri_to_path, strip_fragment};
 use crate::semantic::inspector::inspect_variable;
 use crate::semantic::models::ResolveDefinitionResultDto;
 use crate::semantic::workspace::{ResolveDefinitionOutcome, ResolveParentOutcome, Workspace};
-use crate::watcher::{sync_paths, NotificationCallback, WorkspaceWatcher};
+use crate::watcher::{reload_workspace_diff, sync_paths, NotificationCallback, WorkspaceWatcher};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -109,6 +109,8 @@ impl RpcDispatcher {
     pub fn dispatch_method(&self, method: &str, params: Value) -> Result<Value, (i32, String)> {
         match method {
             "workspace/load" => self.handle_workspace_load(params),
+            "workspace/reload" => self.handle_workspace_reload(),
+            "workspace/getSummary" => self.handle_workspace_get_summary(),
             "workspace/unload" => self.handle_workspace_unload(),
             "workspace/getOverview" => self.handle_get_overview(),
             "workspace/syncFiles" => self.handle_sync_files(params),
@@ -123,6 +125,56 @@ impl RpcDispatcher {
             "symbol/toPhysicalLine" => self.handle_to_physical_line(params),
             _ => Err((-32601, format!("Method not found: {}", method))),
         }
+    }
+
+    fn handle_workspace_get_summary(&self) -> Result<Value, (i32, String)> {
+        let ws = self
+            .workspace
+            .lock()
+            .map_err(|_| (-32603, "Workspace lock poisoned".to_string()))?;
+        let summary = ws.load_summary();
+        serde_json::to_value(summary).map_err(|e| (-32603, e.to_string()))
+    }
+
+    fn handle_workspace_reload(&self) -> Result<Value, (i32, String)> {
+        {
+            let mut guard = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = None;
+        }
+
+        let (summary, objects_updated, git_statuses, watch_roots, supported_exts) = {
+            let mut ws = self
+                .workspace
+                .lock()
+                .map_err(|_| (-32603, "Workspace lock poisoned".to_string()))?;
+            let objects_updated = reload_workspace_diff(&mut ws);
+            let summary = ws.load_summary();
+            let git_statuses = ws.current_git_statuses();
+            let roots = ws.watch_roots();
+            let exts = ws.supported_extensions();
+            (summary, objects_updated, git_statuses, roots, exts)
+        };
+
+        if let Some(notifier) = &self.notifier {
+            let mut guard = self.watcher.lock().unwrap_or_else(|e| e.into_inner());
+            match WorkspaceWatcher::start(
+                &watch_roots,
+                supported_exts,
+                Arc::clone(&self.workspace),
+                Arc::clone(notifier),
+            ) {
+                Ok(w) => *guard = Some(w),
+                Err(err) => {
+                    eprintln!("tc-visualizer-core: failed to restart watcher: {}", err);
+                }
+            }
+        }
+
+        Ok(json!({
+            "summary": summary,
+            "objectsUpdated": objects_updated,
+            "gitStatuses": git_statuses
+        }))
     }
 
     fn handle_workspace_unload(&self) -> Result<Value, (i32, String)> {
