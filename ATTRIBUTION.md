@@ -1,8 +1,8 @@
 # Attribution & Credits
 
-This document records the libraries, dependencies, and conceptual references used in **TwinCAT Source Code Visualizer (`v1.0.x`)**.
+This document records the libraries, dependencies, and conceptual references used in **TwinCAT Source Code Visualizer (`v1.1.0`)**.
 
-All active source code in `core-rust/`, `web-ui/`, and `hosts/vs2022-vsix/` is original and licensed under the **MIT License** ([LICENSE](LICENSE)). Full third-party license texts and redistribution notices bundled with the extension are provided in **[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)**. The earlier `v0.1.3` prototype that reused LGPL-3.0 `web_visualizer/` and `jsstitcher/` was completely retired and replaced with an original MIT implementation.
+All active source code in `core-rust/`, `web-ui/`, `hosts/vs2022-vsix/`, and `hosts/vscode-ext/` is original and licensed under the **MIT License** ([LICENSE](LICENSE)). Full third-party license texts and redistribution notices bundled with the extension are provided in **[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)**. The earlier `v0.1.3` prototype that reused LGPL-3.0 `web_visualizer/` and `jsstitcher/` was completely retired and replaced with an original MIT implementation.
 
 ---
 
@@ -55,3 +55,16 @@ The runtime `web-ui/dist/` bundle has **zero external runtime dependencies** (10
 | `Microsoft.VisualStudio.SDK` (17.12.40392) | Visual Studio `AsyncPackage`, `ToolWindowPane`, `EnvDTE` | Microsoft Software License |
 | `Microsoft.VSSDK.BuildTools` (17.14.2120) | VSIX & `.vsct` build toolchain | Microsoft Software License |
 | `Microsoft.Web.WebView2` (1.0.2903.40) | Embedded Edge Chromium WebView2 host control | BSD-3-Clause (see [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)) |
+
+---
+
+## 5. VS Code Extension Tooling (`hosts/vscode-ext/package.json`)
+
+The VS Code Extension host has **zero runtime npm dependencies**. Only development and packaging tools are used:
+
+| Package | Purpose | License |
+| --- | --- | --- |
+| `typescript` | Compilation to CommonJS (`out/`) | Apache-2.0 |
+| `@types/vscode` | VS Code Extension API type definitions | MIT |
+| `@types/node` | Node.js runtime type definitions | MIT |
+| `@vscode/vsce` | `.vsix` packaging CLI (invoked via `npx`) | MIT |

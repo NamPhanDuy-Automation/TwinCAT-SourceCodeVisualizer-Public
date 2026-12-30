@@ -1,0 +1,79 @@
+{
+  "name": "twincat-source-code-visualizer",
+  "displayName": "TwinCAT Source Code Visualizer",
+  "description": "Static interactive code-graph visualizer for Beckhoff TwinCAT 3 & PLC++ Structured Text.",
+  "version": "1.1.0",
+  "publisher": "NamPhanDuy-Automation",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NamPhanDuy-Automation/TwinCAT-SourceCodeVisualizer-Public.git"
+  },
+  "icon": "resources/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Programming Languages"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onCommand:twincatVisualizer.open",
+    "onCommand:twincatVisualizer.visualizeActive"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "twincatVisualizer.open",
+        "title": "TwinCAT Visualizer: Open Visualizer",
+        "icon": "$(type-hierarchy)"
+      },
+      {
+        "command": "twincatVisualizer.visualizeActive",
+        "title": "TwinCAT Visualizer: Visualize Active TwinCAT POU",
+        "icon": "$(type-hierarchy-sub)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "twincatVisualizer.visualizeActive",
+          "group": "navigation",
+          "when": "resourceExtname =~ /^\\.(tcpou|tcdut|tcgvl|tcio|tcmeth|tcact|tcprop|plc|st)$/i"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "twincatVisualizer.visualizeActive",
+          "group": "navigation",
+          "when": "resourceExtname =~ /^\\.(tcpou|tcdut|tcgvl|tcio|tcmeth|tcact|tcprop|plc|st)$/i"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "twincatVisualizer.open",
+          "group": "navigation",
+          "when": "resourceExtname =~ /^\\.(sln|tsproj|plcproj|tpproj)$/i || explorerResourceIsFolder"
+        },
+        {
+          "command": "twincatVisualizer.visualizeActive",
+          "group": "navigation",
+          "when": "resourceExtname =~ /^\\.(tcpou|tcdut|tcgvl|tcio|tcmeth|tcact|tcprop|plc|st)$/i"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "node --test tests/vscodeHost.test.mjs",
+    "prepare-assets": "node scripts/prepare-assets.mjs",
+    "package:win32-x64": "npm run compile && npm run prepare-assets && npx --yes @vscode/vsce package --target win32-x64 --no-dependencies --out dist/twincat-source-code-visualizer-win32-x64.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.7.3"
+  }
+}

@@ -11,3 +11,9 @@ packages/
 node_modules/
 core-rust/target/
 web-ui/dist/
+hosts/vscode-ext/out/
+hosts/vscode-ext/media/
+hosts/vscode-ext/resources/
+hosts/vscode-ext/dist/
+hosts/vscode-ext/LICENSE
+hosts/vscode-ext/THIRD_PARTY_NOTICES.txt

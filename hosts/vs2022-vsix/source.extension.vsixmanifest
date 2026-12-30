@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="TwinCAT.CodeVisualizer.Vsix.1a7f9c2e-4b8d-4e3a-9c5b-2f6e1a8d3c4e" Version="1.0.0" Language="en-US" Publisher="NamPhanDuy-Automation" />
+    <Identity Id="TwinCAT.CodeVisualizer.Vsix.1a7f9c2e-4b8d-4e3a-9c5b-2f6e1a8d3c4e" Version="1.1.0" Language="en-US" Publisher="NamPhanDuy-Automation" />
     <DisplayName>TwinCAT Source Code Visualizer</DisplayName>
     <Description xml:space="preserve">Interactive spatial diagram visualizer for TwinCAT 3 PLC Structured Text (POU, Method, Property, DUT, GVL, Interface) inside Visual Studio 2022 and TwinCAT XAE.</Description>
     <License>LICENSE</License>

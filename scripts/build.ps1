@@ -5,6 +5,9 @@
 #>
 [CmdletBinding()]
 param(
+    [ValidateSet("Vs2022", "VsCode", "All")]
+    [string]$Target = "Vs2022",
+
     [ValidateSet("Release", "Debug")]
     [string]$Configuration = "Release",
 
@@ -94,15 +97,23 @@ try {
         throw "'npm' not found in PATH."
     }
 
-    $msbuildPath = Find-MSBuildPath
+    $buildVs2022 = $Target -in @("Vs2022", "All")
+    $buildVsCode = $Target -in @("VsCode", "All")
+
+    $msbuildPath = $null
+    if ($buildVs2022) {
+        $msbuildPath = Find-MSBuildPath
+    }
     $cargoVersion = (& cargo --version).Trim()
     $npmVersion = (& npm --version).Trim()
 
-    Write-Host "Toolchain verified:" -ForegroundColor Green
+    Write-Host "Toolchain verified (Target: $Target):" -ForegroundColor Green
     Write-Host "  Cargo   : $cargoVersion"
     Write-Host "  Node.js : $rawNodeVersion"
     Write-Host "  npm     : v$npmVersion"
-    Write-Host "  MSBuild : $msbuildPath"
+    if ($null -ne $msbuildPath) {
+        Write-Host "  MSBuild : $msbuildPath"
+    }
 
     # 2. Rust Core (tc-visualizer-core.exe)
     if (-not $SkipTests) {
@@ -141,25 +152,84 @@ try {
     }
 
     # 4. Visual Studio 2022 / TcXaeShell 64Bit VSIX
-    Invoke-BuildStep "VSIX NuGet restore (MSBuild /t:Restore)" {
-        & $msbuildPath TwinCAT_SourceCodeVisualizer.sln /t:Restore /nologo /v:minimal
+    if ($buildVs2022) {
+        Invoke-BuildStep "VSIX NuGet restore (MSBuild /t:Restore)" {
+            & $msbuildPath TwinCAT_SourceCodeVisualizer.sln /t:Restore /nologo /v:minimal
+        }
+
+        Invoke-BuildStep "VSIX build ($Configuration | Any CPU)" {
+            & $msbuildPath TwinCAT_SourceCodeVisualizer.sln "/p:Configuration=$Configuration" '/p:Platform=Any CPU' /m /nologo /v:minimal
+        }
+
+        $vsixPath = Join-Path $RepoRoot "hosts\vs2022-vsix\bin\$Configuration\TwinCAT.CodeVisualizer.Vsix.vsix"
+        if (-not (Test-Path -LiteralPath $vsixPath)) {
+            throw "Build completed, but expected VSIX artifact was not found at: $vsixPath"
+        }
+
+        $vsixItem = Get-Item -LiteralPath $vsixPath
+        $sizeMb = $vsixItem.Length / 1MB
+        Write-Host ""
+        Write-Host "VS 2022 VSIX succeeded!" -ForegroundColor Green
+        Write-Host ("  VSIX Path : {0}" -f $vsixItem.FullName)
+        Write-Host ("  VSIX Size : {0:N2} MB ({1:N0} bytes)" -f $sizeMb, $vsixItem.Length)
     }
 
-    Invoke-BuildStep "VSIX build ($Configuration | Any CPU)" {
-        & $msbuildPath TwinCAT_SourceCodeVisualizer.sln "/p:Configuration=$Configuration" '/p:Platform=Any CPU' /m /nologo /v:minimal
-    }
+    # 5. VS Code Extension VSIX (win32-x64)
+    if ($buildVsCode) {
+        $vsCodeExtDir = Join-Path $RepoRoot "hosts\vscode-ext"
+        $vsCodeLockFile = Join-Path $vsCodeExtDir "package-lock.json"
+        if (Test-Path -LiteralPath $vsCodeLockFile) {
+            Invoke-BuildStep "VS Code extension dependencies (npm ci)" {
+                & npm --prefix hosts/vscode-ext ci
+            }
+        }
+        else {
+            Invoke-BuildStep "VS Code extension dependencies (npm install)" {
+                & npm --prefix hosts/vscode-ext install
+            }
+        }
 
-    $vsixPath = Join-Path $RepoRoot "hosts\vs2022-vsix\bin\$Configuration\TwinCAT.CodeVisualizer.Vsix.vsix"
-    if (-not (Test-Path -LiteralPath $vsixPath)) {
-        throw "Build completed, but expected VSIX artifact was not found at: $vsixPath"
-    }
+        Invoke-BuildStep "VS Code extension compile (tsc)" {
+            & npm --prefix hosts/vscode-ext run compile
+        }
 
-    $vsixItem = Get-Item -LiteralPath $vsixPath
-    $sizeMb = $vsixItem.Length / 1MB
-    Write-Host ""
-    Write-Host "Build succeeded!" -ForegroundColor Green
-    Write-Host ("  VSIX Path : {0}" -f $vsixItem.FullName)
-    Write-Host ("  VSIX Size : {0:N2} MB ({1:N0} bytes)" -f $sizeMb, $vsixItem.Length)
+        Invoke-BuildStep "VS Code extension stage assets (prepare-assets)" {
+            & npm --prefix hosts/vscode-ext run prepare-assets
+        }
+
+        if (-not $SkipTests) {
+            Invoke-BuildStep "VS Code extension unit & sidecar smoke tests (npm test)" {
+                & npm --prefix hosts/vscode-ext test
+            }
+        }
+
+        $vsCodeOutDir = Join-Path $vsCodeExtDir "dist"
+        if (-not (Test-Path -LiteralPath $vsCodeOutDir)) {
+            New-Item -ItemType Directory -Path $vsCodeOutDir -Force | Out-Null
+        }
+        $vsCodeVsixPath = Join-Path $vsCodeOutDir "twincat-source-code-visualizer-win32-x64.vsix"
+
+        Invoke-BuildStep "VS Code extension package (vsce --target win32-x64)" {
+            Push-Location -LiteralPath $vsCodeExtDir
+            try {
+                & npx --yes @vscode/vsce package --target win32-x64 --no-dependencies --out $vsCodeVsixPath
+            }
+            finally {
+                Pop-Location
+            }
+        }
+
+        if (-not (Test-Path -LiteralPath $vsCodeVsixPath)) {
+            throw "Packaging completed, but expected VS Code VSIX artifact was not found at: $vsCodeVsixPath"
+        }
+
+        $vsCodeItem = Get-Item -LiteralPath $vsCodeVsixPath
+        $vsCodeSizeMb = $vsCodeItem.Length / 1MB
+        Write-Host ""
+        Write-Host "VS Code VSIX succeeded!" -ForegroundColor Green
+        Write-Host ("  VSIX Path : {0}" -f $vsCodeItem.FullName)
+        Write-Host ("  VSIX Size : {0:N2} MB ({1:N0} bytes)" -f $vsCodeSizeMb, $vsCodeItem.Length)
+    }
 }
 finally {
     Pop-Location

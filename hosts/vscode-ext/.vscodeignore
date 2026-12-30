@@ -1,0 +1,16 @@
+*
+!out/**
+!bin/**
+!media/web-ui/**
+!resources/icon.png
+!LICENSE
+!THIRD_PARTY_NOTICES.txt
+!README.md
+!package.json
+src/**
+tests/**
+scripts/**
+node_modules/**
+tsconfig.json
+*.vsix
+*.map

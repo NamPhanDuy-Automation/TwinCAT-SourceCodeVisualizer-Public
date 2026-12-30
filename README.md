@@ -1,6 +1,6 @@
-# TwinCAT Source Code Visualizer (`v1.0.0`)
+# TwinCAT Source Code Visualizer (`v1.1.0`)
 
-Static interactive code-graph visualizer for **Beckhoff TwinCAT 3** Structured Text (`.TcPOU`, `.TcIO`, `.TcDUT`, `.TcGVL`) inside **Visual Studio 2022 (`17.x`, x64)** and **Beckhoff TcXaeShell 64Bit (Build 4026 / `17.x`)**.
+Static interactive code-graph visualizer for **Beckhoff TwinCAT 3** Structured Text (`.TcPOU`, `.TcIO`, `.TcDUT`, `.TcGVL`) inside **Visual Studio 2022 (`17.x`, x64)**, **Beckhoff TcXaeShell 64Bit (Build 4026 / `17.x`)**, and **Visual Studio Code (`^1.85.0`, Windows x64)**.
 
 - **100% Static Analysis**: No ADS connection or live PLC runtime required.
 - **Zero Idle Overhead**: Starts only when you open the tool window; releases WebView2 on tab close and releases folder locks immediately on solution close.
@@ -34,9 +34,10 @@ Hover any identifier for its **type, scope, declaration line, and doc comment**;
 
 ## Quick Install
 
-> **Supported IDEs:** Visual Studio 2022 (`17.x`, `x64`) and Beckhoff TcXaeShell 64Bit (Build 4026 / `17.x`). Legacy 32-bit TcXaeShell (Build 4024) is not supported.
+> **Supported IDEs:** Visual Studio 2022 (`17.x`, `x64`), Beckhoff TcXaeShell 64Bit (Build 4026 / `17.x`), and Visual Studio Code (`^1.85.0`, Windows x64). Legacy 32-bit TcXaeShell (Build 4024) is not supported.
 
 - **Visual Studio 2022**: Double-click `hosts\vs2022-vsix\bin\Release\TwinCAT.CodeVisualizer.Vsix.vsix`.
+- **Visual Studio Code (`win32-x64`)**: Open **Extensions** → **`...`** → **Install from VSIX...** and select `hosts\vscode-ext\dist\twincat-source-code-visualizer-win32-x64.vsix`.
 - **Beckhoff TcXaeShell 64Bit**: Close all `TcXaeShell` windows and extract the VSIX in an elevated PowerShell prompt:
 
 ```powershell
@@ -66,15 +67,20 @@ Restart **TcXaeShell 64Bit** and open **Tools → TwinCAT Source Code Visualizer
 Requires Rust `>= 1.88`, Node.js `>= 22.6.0`, and Visual Studio 2022 (`17.x`) with the *Visual Studio extension development* workload and `.NET Framework 4.7.2` Developer Pack:
 
 ```powershell
-.\scripts\build.ps1
+.\scripts\build.ps1                # Visual Studio 2022 / TcXaeShell VSIX (default)
+.\scripts\build.ps1 -Target VsCode # VS Code win32-x64 VSIX
+.\scripts\build.ps1 -Target All    # Build and test both hosts
 ```
 
-Output VSIX: `hosts\vs2022-vsix\bin\Release\TwinCAT.CodeVisualizer.Vsix.vsix`.
+Outputs:
+- Visual Studio 2022 / TcXaeShell: `hosts\vs2022-vsix\bin\Release\TwinCAT.CodeVisualizer.Vsix.vsix`
+- Visual Studio Code: `hosts\vscode-ext\dist\twincat-source-code-visualizer-win32-x64.vsix`
 
 ## Architecture & License
 
 - `core-rust/` — Standalone Rust static-analysis sidecar (`tc-visualizer-core.exe`) communicating via JSON-RPC 2.0 over `stdio`.
 - `web-ui/` — Zero-runtime-dependency TypeScript + Vite canvas (Sugiyama layout, OVG/SVG routing, ST highlighter, Canvas JSON v2).
 - `hosts/vs2022-vsix/` — Thin `.NET Framework 4.7.2` VSIX host embedding Edge WebView2.
+- `hosts/vscode-ext/` — Thin zero-runtime-dependency TypeScript VS Code Extension host (`WebviewPanel`, `symbol/toPhysicalLine`, `workspaceState` persistence).
 
 MIT License ([LICENSE](LICENSE)) · [ATTRIBUTION.md](ATTRIBUTION.md) · [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)
