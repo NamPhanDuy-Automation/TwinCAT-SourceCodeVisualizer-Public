@@ -29,7 +29,7 @@ Hover any identifier for its **type, scope, declaration line, and doc comment**;
 
 ### 4. Built for Daily TwinCAT Editing
 - **Live IDE Sync**: Detects unsaved TwinCAT tabs (`*`) across tabbed and split-view editing, discovers newly added/renamed/deleted POUs automatically, and updates open cards and **Overview** in place (plus a 1-click **`Refresh`** button next to **`Load Solution...`**) without resetting layout or scroll position.
-- **Readable Cards**: Collapse all `VAR` blocks into a single summary pill, hide comments with one click, and view `[M]`/`[A]` Git status and `GVL R:`/`GVL W:` badges.
+- **Readable Cards**: Collapse all `VAR` blocks into a single summary pill, hide comments with one click, and view `[M]`/`[A]` Git status and collapsible `GVL R:`/`GVL W:`/`GVL R/W:` badges.
 - **Save & Restore**: Save diagrams as Canvas JSON v2 (`Ctrl+S`); save dirty TwinCAT PLC files directly from the visualizer (`Ctrl+Shift+S`).
 
 ## Quick Install
