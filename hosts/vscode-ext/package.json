@@ -2,7 +2,7 @@
   "name": "twincat-source-code-visualizer",
   "displayName": "TwinCAT Source Code Visualizer",
   "description": "Static interactive code-graph visualizer for Beckhoff TwinCAT 3 & PLC++ Structured Text.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "NamPhanDuy-Automation",
   "license": "MIT",
   "repository": {
@@ -20,9 +20,33 @@
   "main": "./out/extension.js",
   "activationEvents": [
     "onCommand:twincatVisualizer.open",
-    "onCommand:twincatVisualizer.visualizeActive"
+    "onCommand:twincatVisualizer.visualizeActive",
+    "onView:twincatVisualizer.launcher"
   ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "twincatVisualizer",
+          "title": "TwinCAT Visualizer",
+          "icon": "resources/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "twincatVisualizer": [
+        {
+          "id": "twincatVisualizer.launcher",
+          "name": "TwinCAT Source Code Visualizer"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "twincatVisualizer.launcher",
+        "contents": "Static code-graph visualizer for Beckhoff TwinCAT 3 & PLC++.\n[Open Visualizer](command:twincatVisualizer.open)\n[Visualize Active TwinCAT POU](command:twincatVisualizer.visualizeActive)"
+      }
+    ],
     "commands": [
       {
         "command": "twincatVisualizer.open",

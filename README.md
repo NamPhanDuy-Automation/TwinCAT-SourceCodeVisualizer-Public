@@ -1,4 +1,4 @@
-# TwinCAT Source Code Visualizer (`v1.1.0`)
+# TwinCAT Source Code Visualizer (`v1.1.1`)
 
 Static interactive code-graph visualizer for **Beckhoff TwinCAT 3** Structured Text (`.TcPOU`, `.TcIO`, `.TcDUT`, `.TcGVL`) inside **Visual Studio 2022 (`17.x`, x64)**, **Beckhoff TcXaeShell 64Bit (Build 4026 / `17.x`)**, and **Visual Studio Code (`^1.85.0`, Windows x64)**.
 
@@ -37,7 +37,7 @@ Hover any identifier for its **type, scope, declaration line, and doc comment**;
 > **Supported IDEs:** Visual Studio 2022 (`17.x`, `x64`), Beckhoff TcXaeShell 64Bit (Build 4026 / `17.x`), and Visual Studio Code (`^1.85.0`, Windows x64). Legacy 32-bit TcXaeShell (Build 4024) is not supported.
 
 - **Visual Studio 2022**: Double-click `hosts\vs2022-vsix\bin\Release\TwinCAT.CodeVisualizer.Vsix.vsix`.
-- **Visual Studio Code (`win32-x64`)**: Open **Extensions** → **`...`** → **Install from VSIX...** and select `hosts\vscode-ext\dist\twincat-source-code-visualizer-win32-x64.vsix`.
+- **Visual Studio Code (`win32-x64`)**: Open **Extensions** → **`...`** → **Install from VSIX...** and select `hosts\vscode-ext\dist\twincat-source-code-visualizer-win32-x64.vsix`, then click the **TwinCAT Visualizer** icon on the left **Activity Bar**.
 - **Beckhoff TcXaeShell 64Bit**: Close all `TcXaeShell` windows and extract the VSIX in an elevated PowerShell prompt:
 
 ```powershell
@@ -56,6 +56,7 @@ Restart **TcXaeShell 64Bit** and open **Tools → TwinCAT Source Code Visualizer
 
 | Action | How |
 | --- | --- |
+| Open Visualizer (VS Code) | Click the **TwinCAT Visualizer** icon on the left **Activity Bar** |
 | Open definition in new card | Double-click any identifier in code, or press `F12` |
 | Jump to TwinCAT IDE editor | Card header menu → **Go to Definition (IDE)** |
 | Expand & arrange | **Expand**, **Link Open**, **Auto Layout**, **Fit All** |

@@ -1,8 +1,32 @@
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./assets/fonts/JetBrainsMono-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/JetBrainsMono-Italic.woff2") format("woff2");
+}
+
 :root,
 body.theme-dark {
   color-scheme: dark;
   --font-ui: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-code: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  --font-code: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
 
   /* Primary Interactive Accent (VS Precision Blue) */
   --tc-accent: #007ACC;
@@ -656,6 +680,7 @@ body.tc-edge-dragging-y * {
   font-family: var(--font-code);
   font-size: 12px;
   font-weight: 400;
+  font-variant-ligatures: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1093,6 +1118,7 @@ body.tc-edge-dragging-y * {
   font-size: 12px;
   font-weight: 400;
   line-height: 18px;
+  font-variant-ligatures: none;
   color: var(--tc-text-primary);
   cursor: pointer;
   border-top: 1px solid var(--tc-divider);

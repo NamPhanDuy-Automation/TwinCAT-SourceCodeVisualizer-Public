@@ -10,6 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const require = createRequire(import.meta.url);
+const { ActivityBarLauncher } = require("../out/activityLauncher.js");
 const {
   ALLOWED_SIDECAR_METHODS,
   isAllowedWebviewMethod,
@@ -397,6 +398,133 @@ describe("webviewProtocol", () => {
       pickPreferredProjectInFolder("C:\\Proj", ["Main.TcPOU"]),
       "C:\\Proj"
     );
+  });
+});
+
+describe("ActivityBarLauncher", () => {
+  it("opens visualizer on visible, ignores hidden events, coalesces duplicate initial visible triggers, and allows subsequent clicks after cooldown", async () => {
+    let nowMs = 0;
+    let releaseFirstOpen;
+    let openCount = 0;
+
+    const launcher = new ActivityBarLauncher({
+      now: () => nowMs,
+      coalesceMs: 250,
+      openVisualizer: async () => {
+        openCount += 1;
+        if (openCount === 1) {
+          await new Promise((resolve) => {
+            releaseFirstOpen = resolve;
+          });
+        }
+      },
+    });
+
+    assert.equal(await launcher.handleVisibilityChange(false), false);
+    assert.equal(openCount, 0);
+
+    const first = launcher.handleVisibilityChange(true);
+    const concurrent = await launcher.handleVisibilityChange(true);
+    assert.equal(concurrent, false);
+
+    releaseFirstOpen();
+    assert.equal(await first, true);
+    assert.equal(openCount, 1);
+
+    // Within cooldown window -> coalesced.
+    nowMs = 100;
+    assert.equal(await launcher.handleVisibilityChange(true), false);
+    assert.equal(openCount, 1);
+
+    // After cooldown expires -> re-launches cleanly.
+    nowMs = 260;
+    assert.equal(await launcher.handleVisibilityChange(true), true);
+    assert.equal(openCount, 2);
+  });
+
+  it("recovers launch state cleanly if openVisualizer rejects", async () => {
+    let nowMs = 0;
+    let attempts = 0;
+    const launcher = new ActivityBarLauncher({
+      now: () => nowMs,
+      coalesceMs: 250,
+      openVisualizer: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("open failed");
+        }
+      },
+    });
+
+    await assert.rejects(() => launcher.handleVisibilityChange(true), /open failed/);
+    nowMs = 300;
+    assert.equal(await launcher.handleVisibilityChange(true), true);
+    assert.equal(attempts, 2);
+  });
+});
+
+describe("activity bar manifest and assets", () => {
+  it("contributes lazy Activity Bar view container, welcome links, .vscodeignore rule, and monochrome SVG icon", () => {
+    const extRoot = path.resolve(__dirname, "..");
+    const repoRoot = path.resolve(extRoot, "..", "..");
+    const pkg = JSON.parse(fs.readFileSync(path.join(extRoot, "package.json"), "utf8"));
+
+    assert.ok(pkg.activationEvents.includes("onView:twincatVisualizer.launcher"));
+    assert.equal(pkg.activationEvents.includes("*"), false);
+    assert.equal(pkg.activationEvents.includes("onStartupFinished"), false);
+
+    const container = pkg.contributes?.viewsContainers?.activitybar?.[0];
+    assert.equal(container?.id, "twincatVisualizer");
+    assert.equal(container?.icon, "resources/activity-icon.svg");
+
+    const view = pkg.contributes?.views?.twincatVisualizer?.[0];
+    assert.equal(view?.id, "twincatVisualizer.launcher");
+    assert.equal(view?.when, undefined);
+
+    const welcome = pkg.contributes?.viewsWelcome?.[0];
+    assert.equal(welcome?.view, "twincatVisualizer.launcher");
+    assert.match(welcome?.contents ?? "", /command:twincatVisualizer\.open/);
+    assert.match(welcome?.contents ?? "", /command:twincatVisualizer\.visualizeActive/);
+
+    const vsIgnore = fs.readFileSync(path.join(extRoot, ".vscodeignore"), "utf8");
+    assert.match(vsIgnore, /^!resources\/activity-icon\.svg$/m);
+
+    const svg = fs.readFileSync(path.join(repoRoot, "assets", "activity-icon.svg"), "utf8");
+    assert.match(svg, /<svg\b/);
+    assert.match(svg, /viewBox="0 0 24 24"/);
+    assert.match(svg, /currentColor/);
+    assert.doesNotMatch(svg, /<rect[^>]*width="24"[^>]*height="24"[^>]*fill="(?!none)[^"]+"/i);
+  });
+});
+
+describe("bundled JetBrains Mono font assets", () => {
+  it("bundles valid offline JetBrains Mono WOFF2 fonts, configures --font-code, and stages them in prepare-assets", () => {
+    const extRoot = path.resolve(__dirname, "..");
+    const repoRoot = path.resolve(extRoot, "..", "..");
+    const fontFiles = [
+      "JetBrainsMono-Regular.woff2",
+      "JetBrainsMono-Medium.woff2",
+      "JetBrainsMono-Italic.woff2",
+    ];
+
+    for (const fileName of fontFiles) {
+      const fontPath = path.join(repoRoot, "web-ui", "src", "assets", "fonts", fileName);
+      assert.ok(fs.existsSync(fontPath), `Missing font asset: ${fileName}`);
+      const buf = fs.readFileSync(fontPath);
+      assert.ok(buf.length > 0, `Empty font asset: ${fileName}`);
+      assert.equal(buf.subarray(0, 4).toString("ascii"), "wOF2", `Invalid WOFF2 magic: ${fileName}`);
+    }
+
+    const css = fs.readFileSync(path.join(repoRoot, "web-ui", "src", "styles.css"), "utf8");
+    assert.match(css, /font-family:\s*"JetBrains Mono";[\s\S]*?font-weight:\s*400;/);
+    assert.match(css, /font-family:\s*"JetBrains Mono";[\s\S]*?font-weight:\s*500;/);
+    assert.match(css, /font-family:\s*"JetBrains Mono";[\s\S]*?font-style:\s*italic;/);
+    assert.match(css, /--font-code:\s*"JetBrains Mono",/);
+
+    const prepareScript = fs.readFileSync(path.join(extRoot, "scripts", "prepare-assets.mjs"), "utf8");
+    for (const fileName of fontFiles) {
+      assert.ok(prepareScript.includes(fileName), `prepare-assets.mjs missing ${fileName}`);
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 # Attribution & Credits
 
-This document records the libraries, dependencies, and conceptual references used in **TwinCAT Source Code Visualizer (`v1.1.0`)**.
+This document records the libraries, dependencies, and conceptual references used in **TwinCAT Source Code Visualizer (`v1.1.1`)**.
 
 All active source code in `core-rust/`, `web-ui/`, `hosts/vs2022-vsix/`, and `hosts/vscode-ext/` is original and licensed under the **MIT License** ([LICENSE](LICENSE)). Full third-party license texts and redistribution notices bundled with the extension are provided in **[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)**. The earlier `v0.1.3` prototype that reused LGPL-3.0 `web_visualizer/` and `jsstitcher/` was completely retired and replaced with an original MIT implementation.
 
@@ -43,7 +43,7 @@ All active source code in `core-rust/`, `web-ui/`, `hosts/vs2022-vsix/`, and `ho
 | `typescript` | Type checking (devDependency only) | Apache-2.0 |
 | `vite` | Production bundler (devDependency only) | MIT |
 
-The runtime `web-ui/dist/` bundle has **zero external runtime dependencies** (100% pure TypeScript, MIT licensed — built-in ST tokenizer, pure TS Sugiyama auto layout, OVG/SVG edge overlay, and GPU viewport).
+The runtime `web-ui/dist/` bundle has **zero external runtime JS/CSS dependencies** (100% pure TypeScript, MIT licensed — built-in ST tokenizer, pure TS Sugiyama auto layout, OVG/SVG edge overlay, and GPU viewport), and bundles the offline **JetBrains Mono `2.304`** WOFF2 code font (`Regular 400`, `Medium 500`, `Italic 400`) under the **SIL Open Font License 1.1** (see [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)).
 
 ---
 

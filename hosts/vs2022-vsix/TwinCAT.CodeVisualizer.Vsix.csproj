@@ -99,6 +99,21 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <IncludeInVSIX>true</IncludeInVSIX>
     </Content>
+    <Content Include="..\..\web-ui\dist\assets\JetBrainsMono-Regular.woff2">
+      <Link>WebAssets\assets\JetBrainsMono-Regular.woff2</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <Content Include="..\..\web-ui\dist\assets\JetBrainsMono-Medium.woff2">
+      <Link>WebAssets\assets\JetBrainsMono-Medium.woff2</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
+    <Content Include="..\..\web-ui\dist\assets\JetBrainsMono-Italic.woff2">
+      <Link>WebAssets\assets\JetBrainsMono-Italic.woff2</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <IncludeInVSIX>true</IncludeInVSIX>
+    </Content>
     <Content Include="..\..\LICENSE">
       <Link>LICENSE</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -137,7 +152,7 @@
   <Target Name="VerifyBundledAssets" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('..\..\core-rust\target\release\tc-visualizer-core.exe')"
            Text="Missing bundled Rust sidecar 'core-rust\target\release\tc-visualizer-core.exe'. Run '.\scripts\build.ps1' from the repository root first." />
-    <Error Condition="!Exists('..\..\web-ui\dist\index.html') Or !Exists('..\..\web-ui\dist\assets\app.js') Or !Exists('..\..\web-ui\dist\assets\app.css')"
+    <Error Condition="!Exists('..\..\web-ui\dist\index.html') Or !Exists('..\..\web-ui\dist\assets\app.js') Or !Exists('..\..\web-ui\dist\assets\app.css') Or !Exists('..\..\web-ui\dist\assets\JetBrainsMono-Regular.woff2') Or !Exists('..\..\web-ui\dist\assets\JetBrainsMono-Medium.woff2') Or !Exists('..\..\web-ui\dist\assets\JetBrainsMono-Italic.woff2')"
            Text="Missing bundled Web UI assets in 'web-ui\dist\'. Run '.\scripts\build.ps1' from the repository root first." />
     <Error Condition="!Exists('..\..\THIRD_PARTY_NOTICES.txt')"
            Text="Missing 'THIRD_PARTY_NOTICES.txt' at repository root." />

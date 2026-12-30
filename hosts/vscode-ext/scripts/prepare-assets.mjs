@@ -46,6 +46,9 @@ const webFiles = [
   "index.html",
   path.join("assets", "app.js"),
   path.join("assets", "app.css"),
+  path.join("assets", "JetBrainsMono-Regular.woff2"),
+  path.join("assets", "JetBrainsMono-Medium.woff2"),
+  path.join("assets", "JetBrainsMono-Italic.woff2"),
 ];
 let webTotalBytes = 0;
 for (const rel of webFiles) {
@@ -56,10 +59,14 @@ for (const rel of webFiles) {
   );
 }
 
-// 3. Extension icon, license, and notices
+// 3. Extension icons, license, and notices
 const iconBytes = copyChecked(
   path.join(repoRoot, "assets", "icon.png"),
   path.join(extRoot, "resources", "icon.png")
+);
+const activityIconBytes = copyChecked(
+  path.join(repoRoot, "assets", "activity-icon.svg"),
+  path.join(extRoot, "resources", "activity-icon.svg")
 );
 copyChecked(path.join(repoRoot, "LICENSE"), path.join(extRoot, "LICENSE"));
 copyChecked(
@@ -71,5 +78,5 @@ copyChecked(
 fs.mkdirSync(path.join(extRoot, "dist"), { recursive: true });
 
 console.log(
-  `Prepared VS Code extension assets: sidecar=${(sidecarBytes / 1024 / 1024).toFixed(2)} MB, web-ui=${(webTotalBytes / 1024).toFixed(1)} KB, icon=${(iconBytes / 1024).toFixed(1)} KB`
+  `Prepared VS Code extension assets: sidecar=${(sidecarBytes / 1024 / 1024).toFixed(2)} MB, web-ui=${(webTotalBytes / 1024).toFixed(1)} KB, icon=${(iconBytes / 1024).toFixed(1)} KB, activityIcon=${activityIconBytes} B`
 );

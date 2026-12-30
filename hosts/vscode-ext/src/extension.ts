@@ -1,9 +1,12 @@
 import * as fs from "node:fs";
 import * as vscode from "vscode";
+import { ActivityBarLauncher } from "./activityLauncher";
 import { isSupportedTwinCatSource } from "./constants";
 import { ActiveEditorTarget } from "./documentIndex";
 import { VisualizerPanel } from "./visualizerPanel";
 import { pickPreferredProjectInFolder } from "./webviewProtocol";
+
+const LAUNCHER_VIEW_ID = "twincatVisualizer.launcher";
 
 let currentPanel: VisualizerPanel | null = null;
 
@@ -139,6 +142,24 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     )
   );
+
+  const launcherView = vscode.window.createTreeView<vscode.TreeItem>(LAUNCHER_VIEW_ID, {
+    treeDataProvider: {
+      getTreeItem: (item: vscode.TreeItem) => item,
+      getChildren: () => [],
+    },
+  });
+  const activityLauncher = new ActivityBarLauncher({
+    openVisualizer: () => vscode.commands.executeCommand("twincatVisualizer.open"),
+  });
+  const onLauncherVisibility = launcherView.onDidChangeVisibility((ev) => {
+    void activityLauncher.handleVisibilityChange(ev.visible).catch(() => {});
+  });
+  context.subscriptions.push(launcherView, onLauncherVisibility);
+
+  if (launcherView.visible) {
+    void activityLauncher.handleVisibilityChange(true).catch(() => {});
+  }
 }
 
 export async function deactivate(): Promise<void> {
